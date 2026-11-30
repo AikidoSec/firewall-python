@@ -10,3 +10,23 @@ If you need to use a different header to determine the client's IP address, you 
 # For DigitalOcean App Platform
 AIKIDO_CLIENT_IP_HEADER=do-connecting-ip flask --app app run 
 ```
+
+## Advanced proxy trust configuration
+
+The `AIKIDO_TRUST_PROXY` environment variable controls whether Zen reads the IP header at all, and how it selects the client IP from it.
+
+| Value                              | Behavior                                                                                                                                                                                 |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| _(not set)_ or `true`              | **Default.** Trust the header.                                                                                                                                                           |
+| `false`                            | Ignore the header entirely and always use the remote address of the request socket. Use this when your server is directly exposed to the internet without a proxy in front of it.      |
+| `1`, `2`, … _(positive integer n)_ | Trust the header and use the _n_-th IP from the right (1 = rightmost). Use this when a fixed number of trusted proxies are in front of your server. Private IPs are not skipped.         |
+
+## Flask and Werkzeug's `ProxyFix`
+
+If you use [Werkzeug's `ProxyFix`](https://werkzeug.palletsprojects.com/en/stable/middleware/proxy_fix/), set `AIKIDO_TRUST_PROXY` to the same number as its `x_for` (`1` by default), so that Zen picks the same client IP:
+
+```python
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=2)  # with AIKIDO_TRUST_PROXY=2
+```
+
+Zen picks the IP from the header itself, so this works whether `ProxyFix` wraps `app.wsgi_app` or the whole app.
