@@ -16,6 +16,15 @@ _reading_json = contextvars.ContextVar("aikido_zen_odoo_reading_json", default=F
 
 
 def _call(func, instance, args, kwargs):
+    previous = current_context.get()
+    try:
+        return _handle_request(func, args, kwargs)
+    finally:
+        # Odoo ends its request here, so later work on this thread is not part of it.
+        current_context.set(previous)
+
+
+def _handle_request(func, args, kwargs):
     environ = get_argument(args, kwargs, 0, "environ")
     start_response = get_argument(args, kwargs, 1, "start_response")
 
