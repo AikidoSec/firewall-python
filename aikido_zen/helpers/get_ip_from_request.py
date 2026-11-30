@@ -112,14 +112,7 @@ def is_ip(value):
     Checks if `value` is a vlid IPv4 or IPv6 ip
     """
     try:
-        socket.inet_pton(socket.AF_INET, value)  # Check for IPv4
+        socket.inet_pton(socket.AF_INET6 if ":" in value else socket.AF_INET, value)
         return True
-    except socket.error:
-        try:
-            socket.inet_pton(socket.AF_INET6, value)  # Check for IPv6
-            return True
-        except socket.error:
-            return False
-    except Exception as e:
-        logger.debug("is_ip failed because of exception : %s", e)
+    except (OSError, TypeError, ValueError):
         return False
