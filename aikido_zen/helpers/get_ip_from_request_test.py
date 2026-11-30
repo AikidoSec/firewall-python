@@ -206,6 +206,7 @@ def test_get_client_ip_from_header(header, expected):
         ("unknown", "1.2.3.4"),
         ("1", "9.9.9.9"),
         ("00", "1.2.3.4"),
+        pytest.param("1" * 4301, "1.2.3.4", id="4301 digits"),
         ("1.2.3.0/24", "9.9.9.9"),
     ],
 )

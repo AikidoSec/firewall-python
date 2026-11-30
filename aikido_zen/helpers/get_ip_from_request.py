@@ -87,7 +87,10 @@ def parse_ip(entry: str) -> Optional[str]:
 def parse_trust_proxy(value: str) -> Tuple[bool, int, Optional[IPMatcher]]:
     value = value.strip().lower()
     if value.isascii() and value.isdecimal():
-        hops = int(value)
+        try:
+            hops = int(value)
+        except ValueError:
+            return False, 0, None
         return hops > 0, hops, None
     if value in ("", "true", "yes", "y", "on"):
         return True, 0, None
