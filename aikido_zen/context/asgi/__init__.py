@@ -15,8 +15,10 @@ def set_asgi_attributes_on_context(context, scope):
     """
     logger.debug("Setting ASGI attributes")
     context.method = scope["method"]
-    raw_headers = tuple(scope["headers"])
-    context.headers = normalize_asgi_headers(raw_headers)
+    ip_header_name = get_ip_header_name().lower().encode("latin-1", "replace")
+    context.headers, ip_header_lines = normalize_asgi_headers(
+        scope["headers"], ip_header_name
+    )
 
     # Parse every Cookie header in both its decoded readings, so no value is missed.
     context.cookies = parse_cookies(*context.headers.get("COOKIE", []))
@@ -25,13 +27,6 @@ def set_asgi_attributes_on_context(context, scope):
     context.query = parse_qs(scope["query_string"].decode("utf-8", errors="replace"))
 
     raw_ip = scope["client"][0] if scope["client"] else ""
-    ip_header_lines = get_asgi_client_ip_lines(raw_headers)
     context.remote_address, context.is_behind_trusted_proxy = resolve_client_ip(
         raw_ip, ip_header_lines
     )
-
-
-def get_asgi_client_ip_lines(headers):
-    # context.headers maps - to _, so a client's x_forwarded_for would count as well.
-    name = get_ip_header_name().lower().encode("latin-1", "replace")
-    return [value.decode("latin-1") for key, value in headers if key.lower() == name]

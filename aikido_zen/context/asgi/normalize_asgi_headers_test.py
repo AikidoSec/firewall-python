@@ -8,13 +8,13 @@ def test_normalize_asgi_headers_basic():
         (b"accept-encoding", b"gzip, deflate"),
     ]
     expected = {"CONTENT_TYPE": ["text/html"], "ACCEPT_ENCODING": ["gzip, deflate"]}
-    assert normalize_asgi_headers(headers) == expected
+    assert normalize_asgi_headers(headers)[0] == expected
 
 
 def test_normalize_asgi_headers_empty():
     headers = []
     expected = {}
-    assert normalize_asgi_headers(headers) == expected
+    assert normalize_asgi_headers(headers)[0] == expected
 
 
 def test_normalize_asgi_headers_with_special_characters():
@@ -28,7 +28,7 @@ def test_normalize_asgi_headers_with_special_characters():
         "X_CUSTOM_HEADER": ["some_value"],
         "ACCEPT_ENCODING": ["gzip, deflate"],
     }
-    assert normalize_asgi_headers(headers) == expected
+    assert normalize_asgi_headers(headers)[0] == expected
 
 
 def test_normalize_asgi_headers_with_dashes():
@@ -37,7 +37,7 @@ def test_normalize_asgi_headers_with_dashes():
         (b"X-Request-ID", b"abc123"),
     ]
     expected = {"X_FORWARDED_FOR": ["192.168.1.1"], "X_REQUEST_ID": ["abc123"]}
-    assert normalize_asgi_headers(headers) == expected
+    assert normalize_asgi_headers(headers)[0] == expected
 
 
 def test_normalize_asgi_headers_case_insensitivity():
@@ -50,7 +50,7 @@ def test_normalize_asgi_headers_case_insensitivity():
         "CONTENT_TYPE": ["text/html"],
         "ACCEPT_ENCODING": ["gzip, deflate", "json"],
     }
-    assert normalize_asgi_headers(headers) == expected
+    assert normalize_asgi_headers(headers)[0] == expected
 
 
 def test_normalize_asgi_headers_unicode():
@@ -59,7 +59,7 @@ def test_normalize_asgi_headers_unicode():
         (b"custom-header", b"value"),
     ]
     expected = {"CONTENT_TYPE": ["text/html"], "CUSTOM_HEADER": ["value"]}
-    assert normalize_asgi_headers(headers) == expected
+    assert normalize_asgi_headers(headers)[0] == expected
 
 
 def test_normalize_asgi_headers_mixed_case_and_dashes():
@@ -73,7 +73,7 @@ def test_normalize_asgi_headers_mixed_case_and_dashes():
         "X_CUSTOM_HEADER": ["some_value"],
         "ACCEPT_ENCODING": ["gzip, deflate"],
     }
-    assert normalize_asgi_headers(headers) == expected
+    assert normalize_asgi_headers(headers)[0] == expected
 
 
 def test_normalize_asgi_headers_non_ascii():
@@ -87,7 +87,7 @@ def test_normalize_asgi_headers_non_ascii():
         "CUSTOM_HEADER": ["value"],
         "X_HEADER_WITH_EMOJI": ["test"],
     }
-    assert normalize_asgi_headers(headers) == expected
+    assert normalize_asgi_headers(headers)[0] == expected
 
 
 def test_normalize_asgi_headers_invalid_utf8():
@@ -99,12 +99,12 @@ def test_normalize_asgi_headers_invalid_utf8():
         "X_CUSTOM_HEADER": ["\xff' OR 1=1 --"],
         "COOKIE": ["session=\xfe\xff"],
     }
-    assert normalize_asgi_headers(headers) == expected
+    assert normalize_asgi_headers(headers)[0] == expected
 
 
 def test_normalize_asgi_headers_matches_framework_decoding():
     headers = [(b"x-custom-header", "café".encode("utf-8"))]
-    normalized = normalize_asgi_headers(headers)
+    normalized = normalize_asgi_headers(headers)[0]
     assert normalized == {"X_CUSTOM_HEADER": ["café", "cafÃ©"]}
     assert normalized.get_header("X_CUSTOM_HEADER") == "cafÃ©"
 
@@ -112,7 +112,7 @@ def test_normalize_asgi_headers_matches_framework_decoding():
 def test_valid_utf8_header_keeps_both_decodings():
     payload = "café' OR 1=1 --"
     framework = "cafÃ©' OR 1=1 --"
-    normalized = normalize_asgi_headers([(b"x-dog-name", payload.encode("utf-8"))])
+    normalized = normalize_asgi_headers([(b"x-dog-name", payload.encode("utf-8"))])[0]
     assert normalized["X_DOG_NAME"] == [payload, framework]
     assert normalized.get_header("X_DOG_NAME") == framework
 
@@ -123,4 +123,4 @@ def test_normalize_asgi_headers_large_input():
         for i in range(1000)
     ]
     expected = {f"HEADER_{i}": [f"value-{i}"] for i in range(1000)}
-    assert normalize_asgi_headers(headers) == expected
+    assert normalize_asgi_headers(headers)[0] == expected
