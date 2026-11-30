@@ -758,3 +758,31 @@ def test_reports_the_first_injection_in_the_user_input(create_context):
         "pathToPayload": ".a",
         "payload": {"$gt": ""},
     }
+
+
+def test_checks_a_filter_nested_deeper_than_the_recursion_limit(create_context):
+    nested = "leaf"
+    for _ in range(3000):
+        nested = {"d": nested}
+    assert detect_nosql_injection(
+        create_context(body={"username": {"$ne": None}}),
+        {"nested": nested, "username": {"$ne": None}},
+    ) == {
+        "injection": True,
+        "source": "body",
+        "pathToPayload": ".username",
+        "payload": {"$ne": None},
+    }
+
+
+def test_checks_a_filter_that_contains_itself(create_context):
+    nosql_filter = {"username": {"$ne": None}}
+    nosql_filter["self"] = nosql_filter
+    assert detect_nosql_injection(
+        create_context(body={"username": {"$ne": None}}), nosql_filter
+    ) == {
+        "injection": True,
+        "source": "body",
+        "pathToPayload": ".username",
+        "payload": {"$ne": None},
+    }
