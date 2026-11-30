@@ -36,6 +36,13 @@ def _merged(values, more):
     return merged
 
 
+def _cookie_lists(cookies):
+    # Werkzeug before 1.0 (Odoo 16 on Python <= 3.9) parses cookies into a plain dict.
+    if hasattr(cookies, "lists"):
+        return cookies.lists()
+    return ((key, [value]) for key, value in cookies.items())
+
+
 def _request_context(httprequest):
     # The Werkzeug hook also runs for Flask requests and another request's body read.
     context_ref = getattr(httprequest, "environ", {}).get("aikido_zen.odoo_context")
@@ -52,7 +59,7 @@ def _save_query_and_cookies(context, httprequest):
         _update_context(context, "query", query)
 
     cookies = dict(context.cookies or {})
-    for key, values in httprequest.cookies.lists():
+    for key, values in _cookie_lists(httprequest.cookies):
         previous = cookies.get(key, [])
         if isinstance(previous, str):
             previous = [previous]
