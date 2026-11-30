@@ -78,21 +78,29 @@ def is_user_operators_subset_of(user_operators, filter_operators):
     return has_keys
 
 
-def collect_filter_parts_with_operators(part_of_filter, collected):
+def collect_filter_parts_with_operators(nosql_filter):
     """
     This collects the parts in the filter that have NoSQL operators (e.g. $)
     """
-    if is_mapping(part_of_filter):
-        obj = remove_keys_that_dont_start_with_dollar_sign(part_of_filter)
-        if len(obj) > 0:
-            collected.append(obj)
-        for key in part_of_filter:
-            collect_filter_parts_with_operators(part_of_filter[key], collected)
-
-    if isinstance(part_of_filter, list):
-        for val in part_of_filter:
-            collect_filter_parts_with_operators(val, collected)
-
+    collected = []
+    stack = [nosql_filter]
+    visited = set()
+    while stack:
+        part_of_filter = stack.pop()
+        part_is_mapping = is_mapping(part_of_filter)
+        if not part_is_mapping and not isinstance(part_of_filter, list):
+            continue
+        if id(part_of_filter) in visited:
+            continue
+        visited.add(id(part_of_filter))
+        if part_is_mapping:
+            obj = remove_keys_that_dont_start_with_dollar_sign(part_of_filter)
+            if len(obj) > 0:
+                collected.append(obj)
+            children = list(part_of_filter.values())
+        else:
+            children = part_of_filter
+        stack.extend(reversed(children))
     return collected
 
 
@@ -133,7 +141,7 @@ def detect_nosql_injection(request, nosql_filter):
     """
     if not is_mapping(nosql_filter) and not isinstance(nosql_filter, list):
         return {}
-    filter_parts = collect_filter_parts_with_operators(nosql_filter, [])
+    filter_parts = collect_filter_parts_with_operators(nosql_filter)
     if not filter_parts:
         return {}
 
