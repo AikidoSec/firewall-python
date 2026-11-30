@@ -1,4 +1,7 @@
+from unittest.mock import patch
+
 import pytest
+from aikido_zen.helpers.try_decode_as_jwt import try_decode_as_jwt
 from aikido_zen.vulnerabilities.nosql_injection import (
     MAX_TRAVERSAL_DEPTH,
     detect_nosql_injection,
@@ -692,3 +695,66 @@ def test_matches_user_operators_up_to_max_depth_only(create_context):
         )
         == {}
     )
+
+
+def counting_jwt_checks():
+    # Every string in user input is tried as a JWT once per walk.
+    return patch(
+        "aikido_zen.vulnerabilities.nosql_injection.try_decode_as_jwt",
+        wraps=try_decode_as_jwt,
+    )
+
+
+def test_walks_user_input_once_per_request(create_context):
+    context = create_context(body={"items": [{"name": f"name-{i}"} for i in range(10)]})
+    with counting_jwt_checks() as decode:
+        for nosql_filter in (
+            {"$and": [{"owner": {"$in": ["a"]}}, {"deleted": {"$ne": True}}]},
+            {"status": {"$in": ["open", "pending"]}},
+        ):
+            assert detect_nosql_injection(context, nosql_filter) == {}
+    assert decode.call_count == 10
+
+
+def test_checks_a_source_again_after_it_is_replaced(create_context):
+    context = create_context(body={"username": "alice"})
+    assert detect_nosql_injection(context, {"username": {"$ne": None}}) == {}
+    context.body = {"username": {"$ne": None}}
+    assert detect_nosql_injection(context, {"username": {"$ne": None}}) == {
+        "injection": True,
+        "source": "body",
+        "pathToPayload": ".username",
+        "payload": {"$ne": None},
+    }
+
+
+def test_does_not_walk_user_input_for_a_filter_without_operators(create_context):
+    context = create_context(body={"items": [{"name": f"name-{i}"} for i in range(10)]})
+    with counting_jwt_checks() as decode:
+        assert detect_nosql_injection(context, {"_id": "abc"}) == {}
+    assert decode.call_count == 0
+
+
+def test_walks_user_input_with_operators_once_per_check(create_context):
+    body = {"q": {"$ne": 5}, "items": [{"name": f"name-{i}"} for i in range(10)]}
+    with counting_jwt_checks() as decode:
+        assert (
+            detect_nosql_injection(
+                create_context(body=body),
+                {"$and": [{"owner": {"$in": ["a"]}}, {"deleted": {"$ne": True}}]},
+            )
+            == {}
+        )
+    assert decode.call_count == 10
+
+
+def test_reports_the_first_injection_in_the_user_input(create_context):
+    assert detect_nosql_injection(
+        create_context(body={"a": {"$gt": ""}, "b": {"$ne": None}}),
+        {"x": {"$ne": None}, "y": {"$gt": ""}},
+    ) == {
+        "injection": True,
+        "source": "body",
+        "pathToPayload": ".a",
+        "payload": {"$gt": ""},
+    }
