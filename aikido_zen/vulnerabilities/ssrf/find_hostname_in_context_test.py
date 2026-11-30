@@ -1,5 +1,6 @@
 import pytest
 from unittest.mock import MagicMock, patch
+from aikido_zen.context import Context
 from .find_hostname_in_context import (
     find_hostname_in_context,
 )  # Replace with the actual module name
@@ -151,3 +152,30 @@ def test_doesnt_crash_with_invalid_port(invalid_input, monkeypatch):
     monkeypatch.setattr("aikido_zen.context.get_current_context", lambda: None)
     result = find_hostname_in_context("https://example.com", context, invalid_input)
     assert result == None
+
+
+@pytest.mark.parametrize(
+    "setting, connection, skipped",
+    [
+        ("true", "10.0.0.5", True),
+        ("2", "10.0.0.5", True),
+        ("false", "10.0.0.5", False),
+        ("104.16.0.0/13", "104.16.0.5", True),
+        ("104.16.0.0/13", "9.9.9.9", False),
+    ],
+)
+def test_request_to_own_host_is_skipped_only_behind_a_trusted_proxy(
+    monkeypatch, setting, connection, skipped
+):
+    monkeypatch.setenv("AIKIDO_TRUST_PROXY", setting)
+    environ = {
+        "REQUEST_METHOD": "GET",
+        "wsgi.url_scheme": "http",
+        "HTTP_HOST": "aikido.dev",
+        "PATH_INFO": "/",
+        "QUERY_STRING": "",
+        "REMOTE_ADDR": connection,
+    }
+    context = Context(req=environ, source="flask")
+    found = find_hostname_in_context("aikido.dev", context, 80)
+    assert (found is None) == skipped

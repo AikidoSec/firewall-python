@@ -244,3 +244,22 @@ def test_hop_count_entry_formats(monkeypatch, header, expected):
     headers = Headers()
     headers.store_header("x-forwarded-for", header)
     assert get_ip_from_request("1.2.3.4", headers) == expected
+
+
+@pytest.mark.parametrize(
+    "setting, connection, header, expected",
+    [
+        ("104.16.0.0/13", "104.16.0.5", "8.8.8.8", "8.8.8.8"),
+        ("104.16.0.0/13", "104.16.0.5", "6.6.6.6, 8.8.8.8, 104.16.1.1", "8.8.8.8"),
+        ("104.16.0.0/13", "104.16.0.5", "104.16.1.1", "104.16.0.5"),
+        ("104.16.0.0/13", "9.9.9.9", "8.8.8.8", "9.9.9.9"),
+        ("104.16.0.5, 2606:4700::/32", "2606:4700::1", "8.8.8.8", "8.8.8.8"),
+        ("not.a.range, 104.16.0.0/13", "104.16.0.5", "8.8.8.8", "8.8.8.8"),
+        ("not.a.range", "104.16.0.5", "8.8.8.8", "104.16.0.5"),
+    ],
+)
+def test_proxy_ranges(monkeypatch, setting, connection, header, expected):
+    monkeypatch.setenv("AIKIDO_TRUST_PROXY", setting)
+    headers = Headers()
+    headers.store_header("x-forwarded-for", header)
+    assert get_ip_from_request(connection, headers) == expected

@@ -1,13 +1,4 @@
-import os
-import pytest
-
 from aikido_zen.vulnerabilities.ssrf.is_request_to_itself import is_request_to_itself
-
-
-@pytest.fixture(autouse=True)
-def clear_environment():
-    # Clear the environment variable before each test
-    os.environ.pop("AIKIDO_TRUST_PROXY", None)
 
 
 def test_returns_false_if_server_url_is_empty():
@@ -40,12 +31,6 @@ def test_returns_true_if_server_does_request_to_itself():
 def test_returns_true_for_special_case_http_to_https():
     assert is_request_to_itself("http://aikido.dev", "aikido.dev", 443)
     assert is_request_to_itself("https://aikido.dev", "aikido.dev", 80)
-
-
-def test_returns_false_if_trust_proxy_is_false(monkeypatch):
-    monkeypatch.setenv("AIKIDO_TRUST_PROXY", "false")
-    assert not is_request_to_itself("https://aikido.dev", "aikido.dev", 443)
-    assert not is_request_to_itself("http://aikido.dev", "aikido.dev", 80)
 
 
 def test_returns_false_if_server_url_is_null():
