@@ -349,6 +349,7 @@ def test_client_ip_matches_proxy_fix_with_the_same_hop_count(body_app, monkeypat
         (True, "10.0.0.0/8", "10.0.0.5", "8.8.8.8 True"),
         (False, "10.0.0.0/8", "5.5.5.5", "5.5.5.5 False"),
         (True, "10.0.0.0/8", "5.5.5.5", "5.5.5.5 False"),
+        (True, "8.8.8.0/24", "", "None False"),
         (True, "false", "5.5.5.5", "8.8.8.8 False"),
     ],
 )
