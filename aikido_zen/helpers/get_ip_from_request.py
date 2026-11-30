@@ -22,12 +22,7 @@ def get_ip_from_request(remote_address: str, headers: Headers) -> Optional[str]:
 def resolve_client_ip(remote_address: str, ip_header_lines: List[str]) -> Optional[str]:
     trusted, hops = read_trust_proxy()
     if ip_header_lines and trusted:
-        ip_header = ", ".join(ip_header_lines)
-        if hops:
-            ip_header_value = get_ip_by_hop_count(ip_header, hops)
-        else:
-            ip_header_value = get_client_ip_from_header(ip_header)
-
+        ip_header_value = get_client_ip_from_header(", ".join(ip_header_lines), hops)
         if ip_header_value:
             return ip_header_value
 
@@ -37,27 +32,19 @@ def resolve_client_ip(remote_address: str, ip_header_lines: List[str]) -> Option
     return None
 
 
-def get_client_ip_from_header(value):
+def get_client_ip_from_header(value: str, hops: int = 0) -> Optional[str]:
     """
-    Returns the rightmost public IP. A client can write the entries to the left of
-    the ones the app's proxies add, and private entries belong to those proxies.
+    Returns the `hops`-th entry from the right, or else the rightmost public IP,
+    because a client can write the entries to the left of the ones proxies add.
     """
-    for entry in reversed(value.split(",")):
+    entries = value.split(",")
+    if hops:
+        return parse_ip(entries[-hops]) if hops <= len(entries) else None
+    for entry in reversed(entries):
         ip = parse_ip(entry)
         if ip and not is_private_ip(ip):
             return ip
     return None
-
-
-def get_ip_by_hop_count(value: str, hops: int) -> Optional[str]:
-    """
-    Each proxy appends the address it received the request from, so the entry
-    that the outermost of `hops` proxies wrote is the `hops`-th from the right.
-    """
-    entries = value.split(",")
-    if hops > len(entries):
-        return None
-    return parse_ip(entries[-hops])
 
 
 def parse_ip(entry: str) -> Optional[str]:
