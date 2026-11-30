@@ -21,8 +21,10 @@ The `AIKIDO_TRUST_PROXY` environment variable controls whether Zen reads the IP 
 | `false`                            | Ignore the header entirely and always use the remote address set by the server or middleware. Use this when your server is directly exposed to the internet without a proxy in front of it. |
 | `1`, `2`, … _(positive integer n)_ | Trust the header and use the _n_-th IP from the right (1 = rightmost). Use this when a fixed number of trusted proxies are in front of your server. Private IPs are not skipped.         |
 
+`1` selects the rightmost entry; use `true` to select the rightmost public IP instead.
+
 > [!WARNING]
-> In the default mode (`true` or not set), Zen picks the rightmost **non-private** IP in the header. This only works if all proxies in front of your app communicate over private networks and use private IP addresses. If there is a proxy with a public IP in the chain (e.g. a CDN like Cloudflare in front of your load balancer), Zen will treat that proxy's IP as the client IP. In this case, use the number-of-proxies mode above. Use it too if your clients have private IPs, for example in an internal app. If your server is directly exposed to the internet, set `AIKIDO_TRUST_PROXY=false`.
+> The default mode works when the client is the rightmost **non-private** address in the header. If a public proxy appears to its right, such as a CDN in front of your load balancer, or your clients use private addresses, set `AIKIDO_TRUST_PROXY` to the number of proxies. If your server is directly exposed to the internet, set `AIKIDO_TRUST_PROXY=false`.
 
 ## Flask and Werkzeug's `ProxyFix`
 
