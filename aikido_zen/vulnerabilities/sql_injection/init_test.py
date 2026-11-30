@@ -301,13 +301,14 @@ def test_sqlite_dollar_placeholder():
 
 
 def test_multiline_queries():
-    is_sql_injection(
-        """
+    users_query = """
         SELECT * FROM `users`
         WHERE id = 123
-        """,
-        "users`",
-    )
+        """
+    is_sql_injection(users_query, "users`", "generic")
+    is_sql_injection(users_query, "users`", "postgres")
+    is_not_sql_injection(users_query, "users`", "mysql")
+    is_not_sql_injection(users_query, "users`", "sqlite")
 
     is_sql_injection(
         """
