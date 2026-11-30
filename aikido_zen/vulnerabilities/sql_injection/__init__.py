@@ -67,10 +67,10 @@ def should_return_early(query, user_input):
         # User input is alphanumerical (with underscores), returning
         return True
 
-    cleaned_input_for_list = user_input.replace(" ", "").replace(",", "")
+    cleaned_input_for_list = user_input.strip("[]").replace(" ", "").replace(",", "")
     is_valid_comma_seperated_number_list = re.match(r"^\d+$", cleaned_input_for_list)
     if is_valid_comma_seperated_number_list:
-        # E.g. 1, 24028, 828, 4, 1
+        # E.g. 1, 24028, 828, 4, 1, or [1, 2] as str() prints a scanned list
         return True
 
     return False

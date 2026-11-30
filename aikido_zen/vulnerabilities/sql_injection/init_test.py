@@ -140,6 +140,12 @@ def test_should_return_early():
     # User input is a valid number with commas
     assert should_return_early("SELECT * FROM users", "1, 2, 3") == True
 
+    # User input is a list of numbers as Python prints it
+    assert should_return_early("SELECT fk.conkey[1] FROM t", "[1]") == True
+    assert (
+        should_return_early("SELECT * FROM t WHERE x = ARRAY[1, 2]", "[1, 2]") == True
+    )
+
     # Test cases where the function should return False
 
     # User input is in query
@@ -152,6 +158,23 @@ def test_should_return_early():
     assert (
         should_return_early("SELECT * FROM users; DROP TABLE", "users; DROP TABLE")
         == False
+    )
+
+    # User input starts like a list of numbers but holds more
+    assert (
+        should_return_early("SELECT * FROM t WHERE x = ARRAY[1] OR 1=1", "[1] OR 1=1")
+        == False
+    )
+
+
+def test_number_list_printed_by_python():
+    foreign_keys = (
+        "SELECT a1.attname FROM pg_constraint AS fk JOIN pg_attribute AS a1"
+        " ON a1.attrelid = fk.conrelid AND fk.conkey[1] = a1.attnum"
+    )
+    is_not_sql_injection(foreign_keys, "[1]")
+    is_sql_injection(
+        "SELECT * FROM t WHERE x = ARRAY[1] OR 1=1", "[1] OR 1=1", "postgres"
     )
 
 
