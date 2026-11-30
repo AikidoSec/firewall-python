@@ -350,6 +350,8 @@ def test_client_ip_matches_proxy_fix_with_the_same_hop_count(body_app, monkeypat
         (False, "10.0.0.0/8", "5.5.5.5", "5.5.5.5 False"),
         (True, "10.0.0.0/8", "5.5.5.5", "5.5.5.5 False"),
         (True, "8.8.8.0/24", "", "None False"),
+        (True, "8.8.8.0/24", None, "None False"),
+        (False, "10.0.0.0/8", None, "None False"),
         (True, "false", "5.5.5.5", "8.8.8.8 False"),
     ],
 )
@@ -367,15 +369,19 @@ def test_proxy_fix_connection_is_used_only_for_proxy_ranges(
         return f"{context.remote_address} {context.is_behind_trusted_proxy}"
 
     if wrap_whole_app:
-        client = Client(ProxyFix(body_app, x_for=1))
+        app = ProxyFix(body_app, x_for=1)
     else:
         body_app.wsgi_app = ProxyFix(body_app.wsgi_app, x_for=1)
-        client = body_app.test_client()
-    response = client.get(
-        "/",
-        headers={"X-Forwarded-For": "8.8.8.8"},
-        environ_overrides={"REMOTE_ADDR": peer},
-    )
+        app = body_app
+
+    def server(environ, start_response):
+        if peer is None:
+            environ.pop("REMOTE_ADDR", None)
+        else:
+            environ["REMOTE_ADDR"] = peer
+        return app(environ, start_response)
+
+    response = Client(server).get("/", headers={"X-Forwarded-For": "8.8.8.8"})
     assert response.get_data(as_text=True) == expected
 
 
