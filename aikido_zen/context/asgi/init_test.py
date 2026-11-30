@@ -71,6 +71,18 @@ def test_hop_count_reads_every_field_once(monkeypatch):
     assert context.remote_address == "192.0.2.9"
 
 
+@pytest.mark.parametrize(
+    "setting, client_ip", [("1.1.1.0/24", "8.8.8.8"), ("9.9.9.0/24", "1.1.1.1")]
+)
+def test_proxy_ranges_trust_only_a_listed_connection(monkeypatch, setting, client_ip):
+    monkeypatch.setenv("AIKIDO_TRUST_PROXY", setting)
+    monkeypatch.delenv("AIKIDO_CLIENT_IP_HEADER", raising=False)
+    scope = dict(TEST_ASGI_SCOPE_1, headers=[(b"x-forwarded-for", b"8.8.8.8")])
+    context = Context()
+    set_asgi_attributes_on_context(context, scope)
+    assert context.remote_address == client_ip
+
+
 def test_asgi_scope_1():
     context1 = Context()
     set_asgi_attributes_on_context(context1, TEST_ASGI_SCOPE_1)

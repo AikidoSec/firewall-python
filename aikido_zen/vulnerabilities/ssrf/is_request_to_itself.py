@@ -1,4 +1,3 @@
-from aikido_zen.helpers.get_ip_from_request import trust_proxy
 from aikido_zen.helpers.get_port_from_url import get_port_from_url
 from aikido_zen.helpers.try_parse_url import try_parse_url
 
@@ -9,13 +8,6 @@ def is_request_to_itself(server_url, outbound_hostname, outbound_port):
     (often happens that we have a match on headers like `Host`, `Origin`, `Referer`, etc.)
     We have to check the port as well, because the hostname can be the same but with a different port
     """
-
-    # When the app is not behind a reverse proxy, we can't trust the hostname inside `server_url`
-    # The hostname in `server_url` is built from the request headers
-    # The headers can be manipulated by the client if the app is directly exposed to the internet
-    if not trust_proxy():
-        return False
-
     base_url = try_parse_url(server_url)
     if base_url is None:
         return False

@@ -19,12 +19,13 @@ The `AIKIDO_TRUST_PROXY` environment variable controls whether Zen reads the IP 
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | _(not set)_ or `true`              | **Default.** Trust the header and use the first non-private IP found, scanning from right to left. Suitable for most deployments behind a reverse proxy.                                 |
 | `false`                            | Ignore the header entirely and always use the remote address set by the server or middleware. Use this when your server is directly exposed to the internet without a proxy in front of it. |
+| `1.2.3.4/32, …` _(CIDR notation)_  | Only trusted if the request's remote address matches one of the specified CIDR ranges; otherwise the header is ignored and the remote address is used. When trusted, use the first non-private IP that does not belong to any of the specified CIDR ranges, scanning from right to left. Multiple ranges can be separated by commas. Use this when your proxies have known public IP addresses. |
 | `1`, `2`, … _(positive integer n)_ | Trust the header and use the _n_-th IP from the right (1 = rightmost). Use this when a fixed number of trusted proxies are in front of your server. Private IPs are not skipped.         |
 
 `1` selects the rightmost entry; use `true` to select the rightmost public IP instead.
 
 > [!WARNING]
-> The default mode works when the client is the rightmost **non-private** address in the header. If a public proxy appears to its right, such as a CDN in front of your load balancer, or your clients use private addresses, set `AIKIDO_TRUST_PROXY` to the number of proxies. If your server is directly exposed to the internet, set `AIKIDO_TRUST_PROXY=false`.
+> The default mode works when the client is the rightmost **non-private** address in the header. If a public proxy appears to its right, such as a CDN in front of your load balancer, use the CIDR or number-of-proxies mode above. If your clients use private addresses, use the number-of-proxies mode. If your server is directly exposed to the internet, set `AIKIDO_TRUST_PROXY=false`.
 
 ## Flask and Werkzeug's `ProxyFix`
 

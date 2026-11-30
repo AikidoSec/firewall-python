@@ -25,6 +25,7 @@ def set_asgi_attributes_on_context(context, scope):
     context.query = parse_qs(scope["query_string"].decode("utf-8", errors="replace"))
 
     raw_ip = scope["client"][0] if scope["client"] else ""
+    context.connection_address = raw_ip
     ip_header_lines = get_asgi_client_ip_lines(raw_headers)
     context.remote_address = resolve_client_ip(raw_ip, ip_header_lines)
 
