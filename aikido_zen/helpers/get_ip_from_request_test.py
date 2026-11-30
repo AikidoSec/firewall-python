@@ -87,7 +87,7 @@ def test_x_forwarded_for_with_trust_proxy_multiple_ips():
     # Test case 10: x-forwarded-for with trust proxy and multiple IPs
     headers = Headers()
     headers.store_header("x-forwarded-for", "9.9.9.9, 8.8.8.8, 7.7.7.7")
-    assert get_ip_from_request("1.2.3.4", headers) == "9.9.9.9"
+    assert get_ip_from_request("1.2.3.4", headers) == "7.7.7.7"
 
 
 def test_x_forwarded_for_with_trust_proxy_multiple_ips_ipv6():
@@ -99,8 +99,14 @@ def test_x_forwarded_for_with_trust_proxy_multiple_ips_ipv6():
     )
     assert (
         get_ip_from_request("df89:84af:85e0:c55f:960c:341a:2cc6:734d", headers)
-        == "a3ad:8f95:d2a8:454b:cf19:be6e:73c6:f880"
+        == "791d:967e:428a:90b9:8f6f:4fcc:5d88:015d"
     )
+
+
+def test_x_forwarded_for_with_only_private_ips():
+    headers = Headers()
+    headers.store_header("x-forwarded-for", "10.0.0.1, 192.168.1.1")
+    assert get_ip_from_request("1.2.3.4", headers) == "1.2.3.4"
 
 
 def test_get_ip_from_different_header(monkeypatch):
@@ -173,39 +179,21 @@ def test_invalid_ipv6():
 
 
 #  Test `get_client_ip_from_header` function :
-def test_get_client_ip_from_header():
-    # Test cases with valid IPs
-    assert get_client_ip_from_header("192.168.1.1") == "192.168.1.1"
-    assert get_client_ip_from_header("192.168.1.1, 10.0.0.1") == "192.168.1.1"
-    assert get_client_ip_from_header("10.0.0.1, 192.168.1.1") == "10.0.0.1"
-    assert (
-        get_client_ip_from_header("2001:0db8:85a3:0000:0000:8a2e:0370:7334")
-        == "2001:0db8:85a3:0000:0000:8a2e:0370:7334"
-    )
-    assert (
-        get_client_ip_from_header(
-            "2001:0db8:85a3:0000:0000:8a2e:0370:7334, 192.168.1.1"
-        )
-        == "2001:0db8:85a3:0000:0000:8a2e:0370:7334"
-    )
-
-    # Test cases with mixed valid and invalid IPs
-    assert (
-        get_client_ip_from_header("256.256.256.256, 192.168.1.1") == "192.168.1.1"
-    )  # Invalid IPv4 ignored
-    assert (
-        get_client_ip_from_header("192.168.1.1, abc.def.ghi.jkl") == "192.168.1.1"
-    )  # Invalid IPv4 ignored
-    assert (
-        get_client_ip_from_header("::1, 2001:0db8:85a3:0000:0000:8a2e:0370:7334")
-        == "::1"
-    )  # Valid IPv6 preferred
-
-    # Test cases with only invalid IPs
-    assert (
-        get_client_ip_from_header("abc.def.ghi.jkl, 256.256.256.256") is None
-    )  # All invalid
-    assert get_client_ip_from_header("") is None  # Empty string
+@pytest.mark.parametrize(
+    "header, expected",
+    [
+        ("6.6.6.6, 8.8.8.8", "8.8.8.8"),
+        ("6.6.6.6, 8.8.8.8, 10.0.0.2, 192.168.1.1", "8.8.8.8"),
+        ("2606:4700:4700::1111, ::1", "2606:4700:4700::1111"),
+        ("8.8.8.8:8080, [::1]:443", "8.8.8.8"),
+        ("8.8.8.8, 256.256.256.256, abc.def.ghi.jkl", "8.8.8.8"),
+        ("10.0.0.1, 192.168.1.1", None),
+        ("abc.def.ghi.jkl, 256.256.256.256", None),
+        ("", None),
+    ],
+)
+def test_get_client_ip_from_header(header, expected):
+    assert get_client_ip_from_header(header) == expected
 
 
 @pytest.mark.parametrize(
