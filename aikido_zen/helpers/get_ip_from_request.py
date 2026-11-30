@@ -32,21 +32,20 @@ def resolve_client_ip(
 ) -> Tuple[Optional[str], bool]:
     if connection_address is None:
         connection_address = remote_address
-    trusted, hops, proxy_ranges = parse_trust_proxy(os.getenv("AIKIDO_TRUST_PROXY", ""))
-    effective_address = remote_address
-    if proxy_ranges is not None:
-        # A middleware may have taken `remote_address` from a header that an unlisted
-        # peer wrote, so check the connection, even an empty one, and fall back to it.
-        effective_address = connection_address
-        trusted = proxy_ranges.has(connection_address)
+    enabled, hops, proxy_ranges = parse_trust_proxy(os.getenv("AIKIDO_TRUST_PROXY", ""))
+    trusted = enabled if proxy_ranges is None else proxy_ranges.has(connection_address)
+    # With trust off, the address set by the server or middleware is the client. The
+    # other settings fall back to the connection, even an empty one, because a
+    # middleware may have taken `remote_address` from the header.
+    fallback_address = connection_address if enabled else remote_address
     if ip_header_lines and trusted:
         ip_header = ", ".join(ip_header_lines)
         ip_header_value = get_client_ip_from_header(ip_header, hops, proxy_ranges)
         if ip_header_value:
             return ip_header_value, trusted
 
-    if effective_address and is_ip(effective_address):
-        return effective_address, trusted
+    if fallback_address and is_ip(fallback_address):
+        return fallback_address, trusted
 
     return None, trusted
 
