@@ -243,10 +243,12 @@ def test_hop_count_uses_the_nth_ip_from_the_right(monkeypatch, hops, expected):
     "header, expected",
     [
         ("203.0.113.7:8080, 10.0.0.2", "203.0.113.7"),
+        ("192.0.2.7:http, 10.0.0.2", "192.0.2.7"),
         ("[2001:db8::1]:443, 10.0.0.2", "2001:db8::1"),
         ("[2001:db8::1], 10.0.0.2", "2001:db8::1"),
         ("2001:db8::1, 10.0.0.2", "2001:db8::1"),
         ("not-an-ip, 10.0.0.2", "1.2.3.4"),
+        ("[2001:db8::7]extra, 10.0.0.2", "1.2.3.4"),
     ],
 )
 def test_hop_count_entry_formats(monkeypatch, header, expected):

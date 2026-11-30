@@ -18,7 +18,7 @@ The `AIKIDO_TRUST_PROXY` environment variable controls whether Zen reads the IP 
 | Value                              | Behavior                                                                                                                                                                                 |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | _(not set)_ or `true`              | **Default.** Trust the header.                                                                                                                                                           |
-| `false`                            | Ignore the header entirely and always use the remote address of the request socket. Use this when your server is directly exposed to the internet without a proxy in front of it.      |
+| `false`                            | Ignore the header entirely and always use the remote address set by the server or middleware. Use this when your server is directly exposed to the internet without a proxy in front of it. |
 | `1`, `2`, … _(positive integer n)_ | Trust the header and use the _n_-th IP from the right (1 = rightmost). Use this when a fixed number of trusted proxies are in front of your server. Private IPs are not skipped.         |
 
 ## Flask and Werkzeug's `ProxyFix`

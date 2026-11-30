@@ -15,8 +15,7 @@ def get_ip_from_request(remote_address: str, headers: Headers) -> Optional[str]:
     Tries and get the IP address from the request, checking for x-forwarded-for
     """
     header_name = Headers.normalize_header_key(get_ip_header_name())
-    ip_header = headers.get_header(header_name)
-    return resolve_client_ip(remote_address, [ip_header] if ip_header else [])
+    return resolve_client_ip(remote_address, headers.get(header_name, []))
 
 
 def resolve_client_ip(remote_address: str, ip_header_lines: List[str]) -> Optional[str]:
@@ -68,8 +67,10 @@ def get_ip_by_hop_count(value: str, hops: int) -> Optional[str]:
 
 
 def strip_port(ip: str) -> str:
-    if ip.startswith("[") and "]" in ip:
-        return ip[1 : ip.index("]")]
+    if ip.startswith("[") and ip.endswith("]"):
+        return ip[1:-1]
+    if ip.startswith("[") and "]:" in ip:
+        return ip[1 : ip.index("]:")]
     if ip.count(":") == 1:
         return ip.split(":")[0]
     return ip
