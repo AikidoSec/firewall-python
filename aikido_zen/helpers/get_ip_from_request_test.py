@@ -1,3 +1,4 @@
+import socket
 import pytest
 from .get_ip_from_request import (
     get_ip_from_request,
@@ -176,6 +177,25 @@ def test_valid_ipv6():
 def test_invalid_ipv6():
     assert not is_ip("2001:db8:85a3::8a2e:370:7334:12345")  # Invalid IPv6
     assert not is_ip("::g")  # Invalid IPv6
+
+
+def test_invalid_types_and_null_bytes():
+    assert not is_ip(None)
+    assert not is_ip(b"1.2.3.4")
+    assert not is_ip("1.2.3.4\x00")
+
+
+def test_ipv6_is_parsed_once(monkeypatch):
+    families = []
+    inet_pton = socket.inet_pton
+
+    def counting_inet_pton(family, ip):
+        families.append(family)
+        return inet_pton(family, ip)
+
+    monkeypatch.setattr(socket, "inet_pton", counting_inet_pton)
+    assert is_ip("2001:db8::1")
+    assert families == [socket.AF_INET6]
 
 
 #  Test `get_client_ip_from_header` function :
