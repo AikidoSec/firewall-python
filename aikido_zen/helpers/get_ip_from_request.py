@@ -8,6 +8,7 @@ from typing import List, Optional, Tuple
 
 from aikido_zen.helpers.headers import Headers
 from aikido_zen.helpers.logging import logger
+from aikido_zen.helpers.net.is_private_ip import is_private_ip
 
 
 def get_ip_from_request(remote_address: str, headers: Headers) -> Optional[str]:
@@ -21,13 +22,13 @@ def get_ip_from_request(remote_address: str, headers: Headers) -> Optional[str]:
 def resolve_client_ip(remote_address: str, ip_header_lines: List[str]) -> Optional[str]:
     trusted, hops = read_trust_proxy()
     if ip_header_lines and trusted:
+        ip_header = ", ".join(ip_header_lines)
         if hops:
-            ip_header_value = get_ip_by_hop_count(", ".join(ip_header_lines), hops)
+            ip_header_value = get_ip_by_hop_count(ip_header, hops)
         else:
-            # A proxy adds its line last, and earlier lines can come from the client.
-            ip_header_value = get_client_ip_from_header(ip_header_lines[-1])
+            ip_header_value = get_client_ip_from_header(ip_header)
 
-        if ip_header_value and is_ip(ip_header_value):
+        if ip_header_value:
             return ip_header_value
 
     if remote_address and is_ip(remote_address):
@@ -38,20 +39,13 @@ def resolve_client_ip(remote_address: str, ip_header_lines: List[str]) -> Option
 
 def get_client_ip_from_header(value):
     """
-    Fetches the IP out of the X-Forwarder-For headers
+    Returns the rightmost public IP. A client can write the entries to the left of
+    the ones the app's proxies add, and private entries belong to those proxies.
     """
-    forwarded_ips = [ip.strip() for ip in value.split(",")]
-
-    for ip in forwarded_ips:
-        if ":" in ip:
-            parts = ip.split(":")
-            if len(parts) == 2:
-                return parts[0]
-
-    for ip in forwarded_ips:
-        if is_ip(ip):
+    for entry in reversed(value.split(",")):
+        ip = parse_ip(entry)
+        if ip and not is_private_ip(ip):
             return ip
-
     return None
 
 
@@ -63,17 +57,18 @@ def get_ip_by_hop_count(value: str, hops: int) -> Optional[str]:
     entries = value.split(",")
     if hops > len(entries):
         return None
-    return strip_port(entries[-hops].strip())
+    return parse_ip(entries[-hops])
 
 
-def strip_port(ip: str) -> str:
+def parse_ip(entry: str) -> Optional[str]:
+    ip = entry.strip()
     if ip.startswith("[") and ip.endswith("]"):
-        return ip[1:-1]
-    if ip.startswith("[") and "]:" in ip:
-        return ip[1 : ip.index("]:")]
-    if ip.count(":") == 1:
-        return ip.split(":")[0]
-    return ip
+        ip = ip[1:-1]
+    elif ip.startswith("[") and "]:" in ip:
+        ip = ip[1 : ip.index("]:")]
+    elif ip.count(":") == 1:
+        ip = ip.split(":")[0]
+    return ip if is_ip(ip) else None
 
 
 def trust_proxy():
