@@ -25,15 +25,11 @@ def set_asgi_attributes_on_context(context, scope):
     context.query = parse_qs(scope["query_string"].decode("utf-8", errors="replace"))
 
     raw_ip = scope["client"][0] if scope["client"] else ""
-    ip_header = get_asgi_client_ip_header(raw_headers)
-    context.remote_address = resolve_client_ip(raw_ip, ip_header)
+    ip_header_lines = get_asgi_client_ip_lines(raw_headers)
+    context.remote_address = resolve_client_ip(raw_ip, ip_header_lines)
 
 
-def get_asgi_client_ip_header(headers):
+def get_asgi_client_ip_lines(headers):
     # context.headers maps - to _, so a client's x_forwarded_for would count as well.
     name = get_ip_header_name().lower().encode("latin-1", "replace")
-    # A proxy adds its own line at the end, and earlier lines can come from the client.
-    for key, value in reversed(headers):
-        if key.lower() == name:
-            return value.decode("latin-1")
-    return None
+    return [value.decode("latin-1") for key, value in headers if key.lower() == name]

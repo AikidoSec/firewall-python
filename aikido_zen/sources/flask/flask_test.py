@@ -323,6 +323,25 @@ def test_blocked_before_flask_releases_outer_request(body_app, monkeypatch):
     assert request_ref() is None
 
 
+def test_client_ip_matches_proxy_fix_with_the_same_hop_count(body_app, monkeypatch):
+    from flask import request
+    from werkzeug.middleware.proxy_fix import ProxyFix
+
+    monkeypatch.setenv("AIKIDO_TRUST_PROXY", "2")
+    body_app.wsgi_app = ProxyFix(body_app.wsgi_app, x_for=2)
+
+    @body_app.get("/")
+    def view():
+        return f"{request.remote_addr} {get_current_context().remote_address}"
+
+    response = body_app.test_client().get(
+        "/",
+        headers={"X-Forwarded-For": "6.6.6.6, 8.8.8.8, 1.1.1.1"},
+        environ_overrides={"REMOTE_ADDR": "192.0.2.10"},
+    )
+    assert response.get_data(as_text=True) == "8.8.8.8 8.8.8.8"
+
+
 def test_streaming_response_keeps_flask_context_and_body(body_app):
     from flask import request, stream_with_context
 
