@@ -27,6 +27,8 @@ The `AIKIDO_TRUST_PROXY` environment variable controls whether Zen reads the IP 
 > [!WARNING]
 > The default mode works when the client is the rightmost **non-private** address in the header. If a public proxy appears to its right, such as a CDN in front of your load balancer, use the CIDR or number-of-proxies mode above. If your clients use private addresses, use the number-of-proxies mode. If your server is directly exposed to the internet, set `AIKIDO_TRUST_PROXY=false`.
 
+The CIDR mode checks the address the server reports for the connection. Uvicorn replaces it with the one from `X-Forwarded-For` for connections from `127.0.0.1` (`--proxy-headers`, on by default), so with Uvicorn use the default or number-of-proxies mode, or turn off its proxy headers.
+
 ## Flask and Werkzeug's `ProxyFix`
 
 If you use [Werkzeug's `ProxyFix`](https://werkzeug.palletsprojects.com/en/stable/middleware/proxy_fix/), set `AIKIDO_TRUST_PROXY` to the same number as its `x_for` (`1` by default), so that Zen picks the same client IP:

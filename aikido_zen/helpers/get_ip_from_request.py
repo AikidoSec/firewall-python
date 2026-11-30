@@ -13,26 +13,39 @@ from aikido_zen.helpers.logging import logger
 from aikido_zen.helpers.net.is_private_ip import is_private_ip
 
 
-def get_ip_from_request(remote_address: str, headers: Headers) -> Optional[str]:
+def get_ip_from_request(
+    remote_address: str, headers: Headers, connection_address: Optional[str] = None
+) -> Tuple[Optional[str], bool]:
     """
-    Tries and get the IP address from the request, checking for x-forwarded-for
+    Returns the client IP and whether the request came through a trusted proxy.
     """
     header_name = Headers.normalize_header_key(get_ip_header_name())
-    return resolve_client_ip(remote_address, headers.get(header_name, []))
+    return resolve_client_ip(
+        remote_address, headers.get(header_name, []), connection_address
+    )
 
 
-def resolve_client_ip(remote_address: str, ip_header_lines: List[str]) -> Optional[str]:
-    trusted, hops, proxy_ranges = read_trust_proxy(remote_address)
+def resolve_client_ip(
+    remote_address: str,
+    ip_header_lines: List[str],
+    connection_address: Optional[str] = None,
+) -> Tuple[Optional[str], bool]:
+    trusted, hops, proxy_ranges = parse_trust_proxy(os.getenv("AIKIDO_TRUST_PROXY", ""))
+    if proxy_ranges is not None:
+        # Use the connection, because a middleware may have taken `remote_address`
+        # from a header that an unlisted peer wrote.
+        remote_address = connection_address or remote_address
+        trusted = proxy_ranges.has(remote_address)
     if ip_header_lines and trusted:
         ip_header = ", ".join(ip_header_lines)
         ip_header_value = get_client_ip_from_header(ip_header, hops, proxy_ranges)
         if ip_header_value:
-            return ip_header_value
+            return ip_header_value, trusted
 
     if remote_address and is_ip(remote_address):
-        return remote_address
+        return remote_address, trusted
 
-    return None
+    return None, trusted
 
 
 def get_client_ip_from_header(
@@ -66,21 +79,6 @@ def parse_ip(entry: str) -> Optional[str]:
     return ip if is_ip(ip) else None
 
 
-def is_behind_trusted_proxy(remote_address: str) -> bool:
-    return read_trust_proxy(remote_address)[0]
-
-
-def read_trust_proxy(remote_address: str) -> Tuple[bool, int, Optional[IPMatcher]]:
-    """
-    Returns whether a request from `remote_address` may set the client IP header,
-    the hop count (or 0) and the proxy ranges (or None).
-    """
-    trusted, hops, proxy_ranges = parse_trust_proxy(os.getenv("AIKIDO_TRUST_PROXY", ""))
-    if proxy_ranges is not None:
-        trusted = bool(remote_address) and proxy_ranges.has(remote_address)
-    return trusted, hops, proxy_ranges
-
-
 # Cached because building the matcher for the proxy ranges is slow.
 @lru_cache(maxsize=1)
 def parse_trust_proxy(value: str) -> Tuple[bool, int, Optional[IPMatcher]]:
@@ -91,7 +89,11 @@ def parse_trust_proxy(value: str) -> Tuple[bool, int, Optional[IPMatcher]]:
     if value in ("", "true", "yes", "y", "on"):
         return True, 0, None
     if "." in value or ":" in value:
-        return True, 0, IPMatcher([entry.strip() for entry in value.split(",")])
+        ranges = [entry.strip() for entry in value.split(",") if entry.strip()]
+        proxy_ranges = IPMatcher(ranges)
+        if proxy_ranges.rejected_count():
+            logger.warning("Ignoring invalid proxy ranges in AIKIDO_TRUST_PROXY.")
+        return True, 0, proxy_ranges
     return False, 0, None
 
 

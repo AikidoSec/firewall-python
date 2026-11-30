@@ -342,6 +342,42 @@ def test_client_ip_matches_proxy_fix_with_the_same_hop_count(body_app, monkeypat
     assert response.get_data(as_text=True) == "8.8.8.8 8.8.8.8"
 
 
+@pytest.mark.parametrize(
+    "wrap_whole_app, setting, peer, expected",
+    [
+        (False, "10.0.0.0/8", "10.0.0.5", "8.8.8.8 True"),
+        (True, "10.0.0.0/8", "10.0.0.5", "8.8.8.8 True"),
+        (False, "10.0.0.0/8", "5.5.5.5", "5.5.5.5 False"),
+        (True, "10.0.0.0/8", "5.5.5.5", "5.5.5.5 False"),
+        (True, "false", "5.5.5.5", "8.8.8.8 False"),
+    ],
+)
+def test_proxy_fix_connection_is_used_only_for_proxy_ranges(
+    body_app, monkeypatch, wrap_whole_app, setting, peer, expected
+):
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    from werkzeug.test import Client
+
+    monkeypatch.setenv("AIKIDO_TRUST_PROXY", setting)
+
+    @body_app.get("/")
+    def view():
+        context = get_current_context()
+        return f"{context.remote_address} {context.is_behind_trusted_proxy}"
+
+    if wrap_whole_app:
+        client = Client(ProxyFix(body_app, x_for=1))
+    else:
+        body_app.wsgi_app = ProxyFix(body_app.wsgi_app, x_for=1)
+        client = body_app.test_client()
+    response = client.get(
+        "/",
+        headers={"X-Forwarded-For": "8.8.8.8"},
+        environ_overrides={"REMOTE_ADDR": peer},
+    )
+    assert response.get_data(as_text=True) == expected
+
+
 def test_streaming_response_keeps_flask_context_and_body(body_app):
     from flask import request, stream_with_context
 

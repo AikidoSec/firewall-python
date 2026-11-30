@@ -39,6 +39,7 @@ class Context:
     """
 
     def __init__(self, context_obj=None, body=None, req=None, source=None):
+        self.is_behind_trusted_proxy = False
         if context_obj:
             logger.debug("Creating Context instance based on dict object.")
             self.__dict__.update(context_obj)
@@ -58,7 +59,6 @@ class Context:
 
         # Parse WSGI/ASGI/... request :
         self.method = self.remote_address = self.url = None
-        self.connection_address = None
         if source in WSGI_SOURCES:
             set_wsgi_attributes_on_context(self, req)
         elif source in ASGI_SOURCES:
@@ -80,7 +80,7 @@ class Context:
                 {
                     "method": self.method,
                     "remote_address": self.remote_address,
-                    "connection_address": self.connection_address,
+                    "is_behind_trusted_proxy": self.is_behind_trusted_proxy,
                     "url": self.url,
                     "body": self.body,
                     "headers": self.headers,

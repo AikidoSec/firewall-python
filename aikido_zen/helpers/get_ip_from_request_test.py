@@ -16,17 +16,17 @@ def reset_environment_variables(monkeypatch):
 def test_no_headers_and_no_remote_address(monkeypatch):
     # Test case 1: No headers and no remote address
     monkeypatch.setenv("AIKIDO_TRUST_PROXY", "false")
-    assert get_ip_from_request(None, Headers()) is None
+    assert get_ip_from_request(None, Headers())[0] is None
     monkeypatch.setenv("AIKIDO_TRUST_PROXY", "true")
-    assert get_ip_from_request(None, Headers()) is None
+    assert get_ip_from_request(None, Headers())[0] is None
 
 
 def test_no_headers_and_remote_address(monkeypatch):
     # Test case 2: No headers and valid remote address
     monkeypatch.setenv("AIKIDO_TRUST_PROXY", "false")
-    assert get_ip_from_request("1.2.3.4", Headers()) == "1.2.3.4"
+    assert get_ip_from_request("1.2.3.4", Headers())[0] == "1.2.3.4"
     monkeypatch.setenv("AIKIDO_TRUST_PROXY", "true")
-    assert get_ip_from_request("1.2.3.4", Headers()) == "1.2.3.4"
+    assert get_ip_from_request("1.2.3.4", Headers())[0] == "1.2.3.4"
 
 
 def test_x_forwarded_for_without_trust_proxy(monkeypatch):
@@ -34,7 +34,7 @@ def test_x_forwarded_for_without_trust_proxy(monkeypatch):
     monkeypatch.setenv("AIKIDO_TRUST_PROXY", "0")
     headers = Headers()
     headers.store_header("x-forwarded-for", "9.9.9.9")
-    assert get_ip_from_request("1.2.3.4", headers) == "1.2.3.4"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "1.2.3.4"
 
 
 def test_x_forwarded_for_without_trust_proxy_ipv6(monkeypatch):
@@ -43,7 +43,7 @@ def test_x_forwarded_for_without_trust_proxy_ipv6(monkeypatch):
     headers = Headers()
     headers.store_header("x-forwarded-for", "a3ad:8f95:d2a8:454b:cf19:be6e:73c6:f880")
     assert (
-        get_ip_from_request("df89:84af:85e0:c55f:960c:341a:2cc6:734d", headers)
+        get_ip_from_request("df89:84af:85e0:c55f:960c:341a:2cc6:734d", headers)[0]
         == "df89:84af:85e0:c55f:960c:341a:2cc6:734d"
     )
 
@@ -52,42 +52,42 @@ def test_x_forwarded_for_with_trust_proxy_invalid_ip():
     # Test case 4: x-forwarded-for with trust proxy and invalid IP
     headers = Headers()
     headers.store_header("x-forwarded-for", "invalid")
-    assert get_ip_from_request("1.2.3.4", headers) == "1.2.3.4"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "1.2.3.4"
 
 
 def test_x_forwarded_for_with_trust_proxy_ip_with_port():
     # Test case 5: x-forwarded-for with trust proxy and IP contains port
     headers = Headers()
     headers.store_header("x-forwarded-for", "9.9.9.9:8080")
-    assert get_ip_from_request("1.2.3.4", headers) == "9.9.9.9"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "9.9.9.9"
 
 
 def test_x_forwarded_for_with_trust_proxy_and_trailing_comma():
     # Test case 6: x-forwarded-for with trailing comma
     headers = Headers()
     headers.store_header("x-forwarded-for", "9.9.9.9,")
-    assert get_ip_from_request("1.2.3.4", headers) == "9.9.9.9"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "9.9.9.9"
 
 
 def test_x_forwarded_for_with_trust_proxy_and_leading_comma():
     # Test case 6: x-forwarded-for with trailing comma
     headers = Headers()
     headers.store_header("x-forwarded-for", ",9.9.9.9,,")
-    assert get_ip_from_request("1.2.3.4", headers) == "9.9.9.9"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "9.9.9.9"
 
 
 def test_x_forwarded_for_with_trust_proxy_public_ip():
     # Test case 9: x-forwarded-for with trust proxy and public IP
     headers = Headers()
     headers.store_header("x-forwarded-for", "9.9.9.9")
-    assert get_ip_from_request("1.2.3.4", headers) == "9.9.9.9"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "9.9.9.9"
 
 
 def test_x_forwarded_for_with_trust_proxy_multiple_ips():
     # Test case 10: x-forwarded-for with trust proxy and multiple IPs
     headers = Headers()
     headers.store_header("x-forwarded-for", "9.9.9.9, 8.8.8.8, 7.7.7.7")
-    assert get_ip_from_request("1.2.3.4", headers) == "7.7.7.7"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "7.7.7.7"
 
 
 def test_x_forwarded_for_with_trust_proxy_multiple_ips_ipv6():
@@ -98,7 +98,7 @@ def test_x_forwarded_for_with_trust_proxy_multiple_ips_ipv6():
         "a3ad:8f95:d2a8:454b:cf19:be6e:73c6:f880, 3b07:2fba:0270:2149:5fc1:2049:5f04:2131, 791d:967e:428a:90b9:8f6f:4fcc:5d88:015d",
     )
     assert (
-        get_ip_from_request("df89:84af:85e0:c55f:960c:341a:2cc6:734d", headers)
+        get_ip_from_request("df89:84af:85e0:c55f:960c:341a:2cc6:734d", headers)[0]
         == "791d:967e:428a:90b9:8f6f:4fcc:5d88:015d"
     )
 
@@ -106,7 +106,7 @@ def test_x_forwarded_for_with_trust_proxy_multiple_ips_ipv6():
 def test_x_forwarded_for_with_only_private_ips():
     headers = Headers()
     headers.store_header("x-forwarded-for", "10.0.0.1, 192.168.1.1")
-    assert get_ip_from_request("1.2.3.4", headers) == "1.2.3.4"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "1.2.3.4"
 
 
 def test_get_ip_from_different_header(monkeypatch):
@@ -114,7 +114,7 @@ def test_get_ip_from_different_header(monkeypatch):
     monkeypatch.setenv("AIKIDO_TRUST_PROXY", "0")
     headers = Headers()
     headers.store_header("x-forwarded-for", "127.0.0.1, 192.168.0.1")
-    assert get_ip_from_request("1.2.3.4", headers) == "1.2.3.4"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "1.2.3.4"
 
     # Test case 2: Client IP header set to "connecting-ip", should return that IP
     monkeypatch.setenv("AIKIDO_CLIENT_IP_HEADER", "connecting-ip")
@@ -122,13 +122,13 @@ def test_get_ip_from_different_header(monkeypatch):
     headers = Headers()
     headers.store_header("x-forwarded-for", "127.0.0.1, 192.168.0.1")
     headers.store_header("connecting-ip", "9.9.9.9")
-    assert get_ip_from_request("1.2.3.4", headers) == "9.9.9.9"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "9.9.9.9"
 
     # Test case 3: No client IP header set, should return remote address
     monkeypatch.setenv("AIKIDO_TRUST_PROXY", "0")
     headers = Headers()
     headers.store_header("x-forwarded-for", "127.0.0.1, 192.168.0.1")
-    assert get_ip_from_request("1.2.3.4", headers) == "1.2.3.4"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "1.2.3.4"
 
     # Test case 4: Client IP header set to "connecting-IP" (case insensitive), should return that IP
     monkeypatch.setenv("AIKIDO_CLIENT_IP_HEADER", "connecting-IP")
@@ -136,7 +136,7 @@ def test_get_ip_from_different_header(monkeypatch):
     headers = Headers()
     headers.store_header("x-forwarded-for", "127.0.0.1, 192.168.0.1")
     headers.store_header("connecting-ip", "9.9.9.9")
-    assert get_ip_from_request("1.2.3.4", headers) == "9.9.9.9"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "9.9.9.9"
 
     # Test case 5: Client IP header is empty, should return x-forwarded-for address
     monkeypatch.setenv("AIKIDO_CLIENT_IP_HEADER", "")
@@ -144,7 +144,7 @@ def test_get_ip_from_different_header(monkeypatch):
     headers = Headers()
     headers.store_header("x-forwarded-for", "5.6.7.8, 192.168.0.1")
     headers.store_header("connecting-ip", "9.9.9.9")
-    assert get_ip_from_request("1.2.3.4", headers) == "5.6.7.8"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "5.6.7.8"
 
     # Test case 6: Valid client ip header, but trust proxy 0
     monkeypatch.setenv("AIKIDO_CLIENT_IP_HEADER", "connecting-ip")
@@ -152,7 +152,7 @@ def test_get_ip_from_different_header(monkeypatch):
     headers = Headers()
     headers.store_header("x-forwarded-for", "127.0.0.1, 192.168.0.1")
     headers.store_header("connecting-ip", "9.9.9.9")
-    assert get_ip_from_request("1.2.3.4", headers) == "1.2.3.4"
+    assert get_ip_from_request("1.2.3.4", headers)[0] == "1.2.3.4"
 
 
 #  Test `is_ip` function :
@@ -213,7 +213,7 @@ def test_trust_proxy_values(monkeypatch, setting, expected):
     monkeypatch.setenv("AIKIDO_TRUST_PROXY", setting)
     headers = Headers()
     headers.store_header("x-forwarded-for", "9.9.9.9")
-    assert get_ip_from_request("1.2.3.4", headers) == expected
+    assert get_ip_from_request("1.2.3.4", headers)[0] == expected
 
 
 @pytest.mark.parametrize(
@@ -224,7 +224,7 @@ def test_hop_count_uses_the_nth_ip_from_the_right(monkeypatch, hops, expected):
     monkeypatch.setenv("AIKIDO_TRUST_PROXY", hops)
     headers = Headers()
     headers.store_header("x-forwarded-for", "6.6.6.6, 203.0.113.7, 10.0.0.2")
-    assert get_ip_from_request("1.2.3.4", headers) == expected
+    assert get_ip_from_request("1.2.3.4", headers)[0] == expected
 
 
 @pytest.mark.parametrize(
@@ -243,19 +243,24 @@ def test_hop_count_entry_formats(monkeypatch, header, expected):
     monkeypatch.setenv("AIKIDO_TRUST_PROXY", "2")
     headers = Headers()
     headers.store_header("x-forwarded-for", header)
-    assert get_ip_from_request("1.2.3.4", headers) == expected
+    assert get_ip_from_request("1.2.3.4", headers)[0] == expected
 
 
 @pytest.mark.parametrize(
     "setting, connection, header, expected",
     [
-        ("104.16.0.0/13", "104.16.0.5", "8.8.8.8", "8.8.8.8"),
-        ("104.16.0.0/13", "104.16.0.5", "6.6.6.6, 8.8.8.8, 104.16.1.1", "8.8.8.8"),
-        ("104.16.0.0/13", "104.16.0.5", "104.16.1.1", "104.16.0.5"),
-        ("104.16.0.0/13", "9.9.9.9", "8.8.8.8", "9.9.9.9"),
-        ("104.16.0.5, 2606:4700::/32", "2606:4700::1", "8.8.8.8", "8.8.8.8"),
-        ("not.a.range, 104.16.0.0/13", "104.16.0.5", "8.8.8.8", "8.8.8.8"),
-        ("not.a.range", "104.16.0.5", "8.8.8.8", "104.16.0.5"),
+        ("104.16.0.0/13", "104.16.0.5", "8.8.8.8", ("8.8.8.8", True)),
+        (
+            "104.16.0.0/13",
+            "104.16.0.5",
+            "6.6.6.6, 8.8.8.8, 104.16.1.1",
+            ("8.8.8.8", True),
+        ),
+        ("104.16.0.0/13", "104.16.0.5", "104.16.1.1", ("104.16.0.5", True)),
+        ("104.16.0.0/13", "9.9.9.9", "8.8.8.8", ("9.9.9.9", False)),
+        ("104.16.0.5, 2606:4700::/32", "2606:4700::1", "8.8.8.8", ("8.8.8.8", True)),
+        ("not.a.range, 104.16.0.0/13", "104.16.0.5", "8.8.8.8", ("8.8.8.8", True)),
+        ("not.a.range", "104.16.0.5", "8.8.8.8", ("104.16.0.5", False)),
     ],
 )
 def test_proxy_ranges(monkeypatch, setting, connection, header, expected):
@@ -263,3 +268,12 @@ def test_proxy_ranges(monkeypatch, setting, connection, header, expected):
     headers = Headers()
     headers.store_header("x-forwarded-for", header)
     assert get_ip_from_request(connection, headers) == expected
+
+
+def test_invalid_proxy_ranges_log_a_warning(monkeypatch, caplog):
+    monkeypatch.setenv("AIKIDO_TRUST_PROXY", "10.0.0.0/8, ")
+    get_ip_from_request("10.0.0.5", Headers())
+    assert "invalid proxy ranges" not in caplog.text
+    monkeypatch.setenv("AIKIDO_TRUST_PROXY", "10.0.0.0/8, not.a.range")
+    get_ip_from_request("10.0.0.5", Headers())
+    assert "Ignoring invalid proxy ranges in AIKIDO_TRUST_PROXY." in caplog.text
