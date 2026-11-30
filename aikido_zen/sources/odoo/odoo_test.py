@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import subprocess
@@ -361,7 +362,30 @@ def test_request_environ_points_to_its_context(monkeypatch):
     _application(monkeypatch, odoo_call)(dict(ENVIRON), lambda *args: None)
 
     assert seen == [True]
-    current_context.set(None)
+
+
+def _odoo_raises(self, environ, start_response):
+    raise RuntimeError("database connection lost")
+
+
+@pytest.mark.parametrize(
+    "odoo_call, blocked",
+    [
+        (lambda *args: [b"ok"], None),
+        (lambda *args: [b"ok"], ("You are blocked by Zen.", 403)),
+        (_odoo_raises, None),
+    ],
+    ids=["served", "blocked", "odoo_raises"],
+)
+def test_request_context_ends_when_odoo_returns(
+    context, monkeypatch, odoo_call, blocked
+):
+    application = _application(monkeypatch, odoo_call, blocked)
+
+    with contextlib.suppress(RuntimeError):
+        application(dict(ENVIRON), lambda *args: None)
+
+    assert get_current_context() is context
 
 
 def test_previous_context_is_cleared_when_zen_cannot_build_one(context, monkeypatch):
