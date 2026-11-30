@@ -23,9 +23,9 @@ def set_wsgi_attributes_on_context(context, environ):
         context.cookies = {}
     context.url = build_url_from_wsgi(environ)
     context.query = parse_qs(environ["QUERY_STRING"])
-    context.connection_address = environ["REMOTE_ADDR"]
-    context.remote_address = get_ip_from_request(
-        environ["REMOTE_ADDR"], context.headers
+    connection_address = environ.get("werkzeug.proxy_fix.orig", {}).get("REMOTE_ADDR")
+    context.remote_address, context.is_behind_trusted_proxy = get_ip_from_request(
+        environ["REMOTE_ADDR"], context.headers, connection_address
     )
 
     # Content type is generally not included as a header, do include this as a header to simplify :

@@ -68,7 +68,7 @@ def test_wsgi_context_1():
         "user": None,
         "rate_limit_group": None,
         "remote_address": "198.51.100.23",
-        "connection_address": "198.51.100.23",
+        "is_behind_trusted_proxy": True,
         "parsed_userinput": {},
         "xml": {},
         "outgoing_req_redirects": [],
@@ -103,7 +103,7 @@ def test_wsgi_context_2():
         "user": None,
         "rate_limit_group": None,
         "remote_address": "198.51.100.23",
-        "connection_address": "198.51.100.23",
+        "is_behind_trusted_proxy": True,
         "parsed_userinput": {},
         "xml": {},
         "outgoing_req_redirects": [],
@@ -149,6 +149,17 @@ def test_context_is_picklable(mocker):
     }
     assert unpickled_obj.query == {"user": ["JohnDoe"], "age": ["30", "35"]}
     assert unpickled_obj.cookies == {"sessionId": "abc123xyz456"}
+    assert unpickled_obj.is_behind_trusted_proxy is True
+
+
+def test_context_pickled_without_trusted_proxy_flag_can_be_pickled_again():
+    context = Context(req=basic_wsgi_req, body=123, source="flask")
+    context_obj = context.__reduce__()[1][0]
+    del context_obj["is_behind_trusted_proxy"]
+    old_context = Context(context_obj=context_obj)
+    unpickled_obj = pickle.loads(pickle.dumps(old_context))
+    assert unpickled_obj.is_behind_trusted_proxy is False
+    assert unpickled_obj.remote_address == "198.51.100.23"
 
 
 def test_set_valid_dict():
