@@ -352,10 +352,11 @@ def test_client_ip_matches_proxy_fix_with_the_same_hop_count(body_app, monkeypat
         (True, "8.8.8.0/24", "", "None False"),
         (True, "8.8.8.0/24", None, "None False"),
         (False, "10.0.0.0/8", None, "None False"),
+        (True, "2", "10.0.0.5", "10.0.0.5 True"),
         (True, "false", "5.5.5.5", "8.8.8.8 False"),
     ],
 )
-def test_proxy_fix_connection_is_used_only_for_proxy_ranges(
+def test_proxy_fix_connection_is_used_unless_trust_is_off(
     body_app, monkeypatch, wrap_whole_app, setting, peer, expected
 ):
     from werkzeug.middleware.proxy_fix import ProxyFix
