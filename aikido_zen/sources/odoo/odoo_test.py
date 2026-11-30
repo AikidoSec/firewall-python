@@ -201,6 +201,16 @@ def test_body_of_another_request_is_not_stored(context, odoo_http):
     assert other.body is None
 
 
+def test_body_is_stored_when_cookies_are_a_plain_dict(context, odoo_http):
+    httprequest = _httprequest(odoo_http, PAYLOAD, "text/plain")
+    httprequest.__dict__["cookies"] = {"session_id": "odoo1"}
+
+    httprequest.get_data()
+
+    assert get_current_context().body == PAYLOAD
+    assert get_current_context().cookies["session_id"] == ["abc123", "odoo1"]
+
+
 def test_flask_request_in_the_same_process_is_not_changed(odoo_http):
     flask_context = Context(req=ENVIRON, source="flask")
     flask_context.set_as_current_context()

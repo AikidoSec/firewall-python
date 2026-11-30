@@ -93,7 +93,8 @@ class IrHttp(models.AbstractModel):
         super()._pre_dispatch(rule, args)
 
         if request.env.uid and not request.env.user._is_public():
-            set_user({"id": request.env.user.id})
+            # One Odoo process can serve several databases with the same user IDs.
+            set_user({"id": f"{request.db}:{request.env.uid}"})
 
         result = should_block_request()
         if result["block"]:
