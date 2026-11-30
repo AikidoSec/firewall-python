@@ -705,21 +705,23 @@ def counting_jwt_checks():
     )
 
 
-def test_walks_user_input_once_per_request(create_context):
+def test_walks_user_input_without_operators_once_per_check(create_context):
     context = create_context(body={"items": [{"name": f"name-{i}"} for i in range(10)]})
     with counting_jwt_checks() as decode:
-        for nosql_filter in (
-            {"$and": [{"owner": {"$in": ["a"]}}, {"deleted": {"$ne": True}}]},
-            {"status": {"$in": ["open", "pending"]}},
-        ):
-            assert detect_nosql_injection(context, nosql_filter) == {}
+        assert (
+            detect_nosql_injection(
+                context,
+                {"$and": [{"owner": {"$in": ["a"]}}, {"deleted": {"$ne": True}}]},
+            )
+            == {}
+        )
     assert decode.call_count == 10
 
 
-def test_checks_a_source_again_after_it_is_replaced(create_context):
+def test_checks_a_source_again_after_it_changes_in_place(create_context):
     context = create_context(body={"username": "alice"})
     assert detect_nosql_injection(context, {"username": {"$ne": None}}) == {}
-    context.body = {"username": {"$ne": None}}
+    context.body["username"] = {"$ne": None}
     assert detect_nosql_injection(context, {"username": {"$ne": None}}) == {
         "injection": True,
         "source": "body",

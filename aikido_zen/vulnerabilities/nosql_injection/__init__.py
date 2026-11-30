@@ -111,26 +111,14 @@ def has_user_operators(user_input, depth=0):
         jwt = try_decode_as_jwt(user_input)
         return jwt[0] and has_user_operators(jwt[1], depth + 1)
     if is_mapping(user_input):
-        return any(key.startswith("$") for key in user_input) or any(
-            has_user_operators(value, depth + 1) for value in user_input.values()
-        )
-    if isinstance(user_input, list):
-        return any(has_user_operators(value, depth + 1) for value in user_input)
-    return False
-
-
-def source_has_user_operators(request, source):
-    # A source without keys starting with $ can't match, so later checks skip it.
-    user_input = getattr(request, source)
-    sources_without_operators = request.__dict__.setdefault(
-        "_nosql_sources_without_operators", {}
-    )
-    # A source can be replaced during the request, e.g. when the body is read later.
-    if sources_without_operators.get(source) is user_input:
+        for key, value in user_input.items():
+            if key.startswith("$") or has_user_operators(value, depth + 1):
+                return True
         return False
-    if has_user_operators(user_input):
-        return True
-    sources_without_operators[source] = user_input
+    if isinstance(user_input, list):
+        for value in user_input:
+            if has_user_operators(value, depth + 1):
+                return True
     return False
 
 
@@ -146,7 +134,7 @@ def detect_nosql_injection(request, nosql_filter):
         return {}
 
     for source in UINPUT_SOURCES:
-        if hasattr(request, source) and source_has_user_operators(request, source):
+        if hasattr(request, source) and has_user_operators(getattr(request, source)):
             result = match_filter_parts_in_user(getattr(request, source), filter_parts)
 
             if result.get("match"):
