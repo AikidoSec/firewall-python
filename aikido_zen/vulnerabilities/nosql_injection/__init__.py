@@ -84,7 +84,7 @@ def collect_filter_parts_with_operators(nosql_filter):
     """
     collected = []
     stack = [nosql_filter]
-    visited = set()
+    visited = {}
     while stack:
         part_of_filter = stack.pop()
         part_is_mapping = is_mapping(part_of_filter)
@@ -92,7 +92,8 @@ def collect_filter_parts_with_operators(nosql_filter):
             continue
         if id(part_of_filter) in visited:
             continue
-        visited.add(id(part_of_filter))
+        # Keeps the object alive, so a later value can't reuse its id and be skipped.
+        visited[id(part_of_filter)] = part_of_filter
         if part_is_mapping:
             obj = remove_keys_that_dont_start_with_dollar_sign(part_of_filter)
             if len(obj) > 0:

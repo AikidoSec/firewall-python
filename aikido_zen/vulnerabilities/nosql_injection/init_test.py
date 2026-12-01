@@ -8,6 +8,7 @@ from aikido_zen.vulnerabilities.nosql_injection import (
 )
 from aikido_zen.context import Context
 from collections import defaultdict, OrderedDict, ChainMap
+from collections.abc import Mapping
 
 
 @pytest.fixture
@@ -787,4 +788,30 @@ def test_checks_a_filter_that_contains_itself(create_context):
         "source": "body",
         "pathToPayload": ".username",
         "payload": {"$ne": None},
+    }
+
+
+class OperatorsBuiltOnTheFly(Mapping):
+    def __init__(self, *keys):
+        self._keys = keys
+
+    def __getitem__(self, key):
+        return [{"$ne": key}]
+
+    def __iter__(self):
+        return iter(self._keys)
+
+    def __len__(self):
+        return len(self._keys)
+
+
+def test_checks_a_filter_with_values_built_on_the_fly(create_context):
+    assert detect_nosql_injection(
+        create_context(body={"username": {"$ne": "b"}}),
+        {"$or": [OperatorsBuiltOnTheFly("a"), OperatorsBuiltOnTheFly("b")]},
+    ) == {
+        "injection": True,
+        "source": "body",
+        "pathToPayload": ".username",
+        "payload": {"$ne": "b"},
     }
