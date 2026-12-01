@@ -368,6 +368,7 @@ def test_request_environ_points_to_its_context(monkeypatch):
 
     def odoo_call(self, environ, start_response):
         seen.append(environ["aikido_zen.odoo_context"]() is get_current_context())
+        return [b"ok"]
 
     _application(monkeypatch, odoo_call)(dict(ENVIRON), lambda *args: None)
 
@@ -387,14 +388,34 @@ def _odoo_raises(self, environ, start_response):
     ],
     ids=["served", "blocked", "odoo_raises"],
 )
-def test_request_context_ends_when_odoo_returns(
+def test_request_context_ends_when_the_response_is_closed(
     context, monkeypatch, odoo_call, blocked
 ):
     application = _application(monkeypatch, odoo_call, blocked)
 
     with contextlib.suppress(RuntimeError):
-        application(dict(ENVIRON), lambda *args: None)
+        application(dict(ENVIRON), lambda *args: None).close()
 
+    assert get_current_context() is context
+
+
+def test_streamed_body_runs_with_the_request_context(context, monkeypatch):
+    seen = []
+
+    def odoo_call(self, environ, start_response):
+        seen.append(get_current_context())
+
+        def body():
+            seen.append(get_current_context())
+            yield b"chunk"
+
+        return body()
+
+    response = _application(monkeypatch, odoo_call)(dict(ENVIRON), lambda *args: None)
+
+    assert list(response) == [b"chunk"]
+    assert seen[1] is seen[0] is not context
+    response.close()
     assert get_current_context() is context
 
 
@@ -403,6 +424,7 @@ def test_previous_context_is_cleared_when_zen_cannot_build_one(context, monkeypa
 
     def odoo_call(self, environ, start_response):
         seen.append(get_current_context())
+        return [b"ok"]
 
     application = _application(monkeypatch, odoo_call)
     monkeypatch.setattr(odoo_source, "Context", lambda **kwargs: 1 / 0)
@@ -443,7 +465,7 @@ def test_post_response_gets_the_status_odoo_sent(
         odoo_source.funcs, "request_handler", lambda **kwargs: stages.append(kwargs)
     )
 
-    assert application(dict(ENVIRON), lambda *args: None) == [b"ok"]
+    assert list(application(dict(ENVIRON), lambda *args: None)) == [b"ok"]
     assert stages == [
         {"stage": "init"},
         {"stage": "post_response", "status_code": status_code},
