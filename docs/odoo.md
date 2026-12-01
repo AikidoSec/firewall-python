@@ -93,14 +93,15 @@ class IrHttp(models.AbstractModel):
         super()._pre_dispatch(rule, args)
 
         if request.env.uid and not request.env.user._is_public():
-            # One Odoo process can serve several databases with the same user IDs.
-            set_user({"id": f"{request.db}:{request.env.uid}"})
+            set_user({"id": request.env.uid})
 
         result = should_block_request()
         if result["block"]:
             status = 429 if result["type"] == "ratelimited" else 403
             abort(request.make_response("Blocked by Zen.", status=status))
 ```
+
+If one Odoo server hosts several databases, use `f"{request.db}:{request.env.uid}"` as the ID, so users with the same ID in different databases stay apart.
 
 See [users and rate limiting](user.md) for `set_user` and `set_rate_limit_group`.
 
