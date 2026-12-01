@@ -16,9 +16,10 @@ def normalize_asgi_headers(
     result = Headers()
     ip_header_lines = []
     for k, v in headers:
-        result.store_headers(k.decode("latin-1"), decoded_header_values(v))
+        values = decoded_header_values(v)
+        result.store_headers(k.decode("latin-1"), values)
         if k.lower() == ip_header_name:
-            ip_header_lines.append(v.decode("latin-1"))
+            ip_header_lines.append(values[-1])
     return result, ip_header_lines
 
 
