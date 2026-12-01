@@ -87,6 +87,24 @@ def test_proxy_ranges_trust_only_a_listed_connection(
     assert context.is_behind_trusted_proxy == trusted
 
 
+@pytest.mark.parametrize(
+    "scope",
+    [
+        dict(TEST_ASGI_SCOPE_1, client=None),
+        {k: v for k, v in TEST_ASGI_SCOPE_1.items() if k != "client"},
+    ],
+    ids=["client is None", "no client key"],
+)
+def test_proxy_ranges_do_not_trust_an_unknown_client(monkeypatch, scope):
+    monkeypatch.setenv("AIKIDO_TRUST_PROXY", "10.0.0.0/8")
+    monkeypatch.delenv("AIKIDO_CLIENT_IP_HEADER", raising=False)
+    scope = dict(scope, headers=[(b"x-forwarded-for", b"8.8.8.8")])
+    context = Context()
+    set_asgi_attributes_on_context(context, scope)
+    assert context.remote_address is None
+    assert context.is_behind_trusted_proxy is False
+
+
 def test_asgi_scope_1():
     context1 = Context()
     set_asgi_attributes_on_context(context1, TEST_ASGI_SCOPE_1)

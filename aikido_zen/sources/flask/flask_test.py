@@ -374,15 +374,11 @@ def test_proxy_fix_connection_is_used_unless_trust_is_off(
     else:
         body_app.wsgi_app = ProxyFix(body_app.wsgi_app, x_for=1)
         app = body_app
-
-    def server(environ, start_response):
-        if peer is None:
-            environ.pop("REMOTE_ADDR", None)
-        else:
-            environ["REMOTE_ADDR"] = peer
-        return app(environ, start_response)
-
-    response = Client(server).get("/", headers={"X-Forwarded-For": "8.8.8.8"})
+    response = Client(app).get(
+        "/",
+        headers={"X-Forwarded-For": "8.8.8.8"},
+        environ_overrides={} if peer is None else {"REMOTE_ADDR": peer},
+    )
     assert response.get_data(as_text=True) == expected
 
 
