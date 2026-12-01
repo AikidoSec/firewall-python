@@ -4,6 +4,7 @@ import pytest
 from aikido_zen.helpers.try_decode_as_jwt import try_decode_as_jwt
 from aikido_zen.vulnerabilities.nosql_injection import (
     MAX_TRAVERSAL_DEPTH,
+    collect_filter_parts_with_operators,
     detect_nosql_injection,
 )
 from aikido_zen.context import Context
@@ -815,3 +816,8 @@ def test_checks_a_filter_with_values_built_on_the_fly(create_context):
         "pathToPayload": ".username",
         "payload": {"$ne": "b"},
     }
+
+
+def test_collects_filter_parts_without_copying_them():
+    condition = {"$ne": True, "verified": True}
+    assert collect_filter_parts_with_operators({"deleted": condition})[0] is condition

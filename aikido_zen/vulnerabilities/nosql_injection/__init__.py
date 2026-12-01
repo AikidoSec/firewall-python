@@ -34,7 +34,9 @@ def match_filter_parts_in_user(user_input, filter_parts, path_to_payload=None):
                 return {
                     "match": True,
                     "pathToPayload": build_path_to_payload(path_to_payload),
-                    "payload": filter_part,
+                    "payload": remove_keys_that_dont_start_with_dollar_sign(
+                        filter_part
+                    ),
                 }
         for key in user_input:
             match = match_filter_parts_in_user(
@@ -95,9 +97,10 @@ def collect_filter_parts_with_operators(nosql_filter):
         # Keeps the object alive, so a later value can't reuse its id and be skipped.
         visited[id(part_of_filter)] = part_of_filter
         if part_is_mapping:
-            obj = remove_keys_that_dont_start_with_dollar_sign(part_of_filter)
-            if len(obj) > 0:
-                collected.append(obj)
+            for key in part_of_filter:
+                if key.startswith("$"):
+                    collected.append(part_of_filter)
+                    break
             children = list(part_of_filter.values())
         else:
             children = part_of_filter
