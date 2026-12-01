@@ -15,17 +15,43 @@ from .extract_request import save_body, save_route_args, save_rpc_params
 _reading_json = contextvars.ContextVar("aikido_zen_odoo_reading_json", default=False)
 
 
-def _call(func, instance, args, kwargs):
-    from werkzeug.wsgi import ClosingIterator
+class _ResponseWithContext:
+    def __init__(self, response, context):
+        self._response = response
+        self._chunks = iter(response)
+        self._context = context
 
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        token = current_context.set(self._context)
+        try:
+            return next(self._chunks)
+        finally:
+            current_context.reset(token)
+
+    def close(self):
+        close = getattr(self._response, "close", None)
+        if close is None:
+            return
+        token = current_context.set(self._context)
+        try:
+            close()
+        finally:
+            current_context.reset(token)
+
+
+def _call(func, instance, args, kwargs):
     previous = current_context.get()
     try:
         response = _handle_request(func, args, kwargs)
-    except BaseException:
+        request_context = current_context.get()
+    finally:
+        # Odoo ends its request here, so later work on this thread is not part of it.
         current_context.set(previous)
-        raise
-    # A streamed body runs after this returns, so the context ends when it is closed.
-    return ClosingIterator(response, lambda: current_context.set(previous))
+    # A streamed body is read after this returns, so it gets the request's context back.
+    return _ResponseWithContext(response, request_context)
 
 
 def _handle_request(func, args, kwargs):
