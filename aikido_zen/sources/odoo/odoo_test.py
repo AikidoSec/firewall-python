@@ -388,13 +388,13 @@ def _odoo_raises(self, environ, start_response):
     ],
     ids=["served", "blocked", "odoo_raises"],
 )
-def test_request_context_ends_when_the_response_is_closed(
+def test_request_context_ends_when_odoo_returns(
     context, monkeypatch, odoo_call, blocked
 ):
     application = _application(monkeypatch, odoo_call, blocked)
 
     with contextlib.suppress(RuntimeError):
-        application(dict(ENVIRON), lambda *args: None).close()
+        application(dict(ENVIRON), lambda *args: None)
 
     assert get_current_context() is context
 
@@ -415,7 +415,28 @@ def test_streamed_body_runs_with_the_request_context(context, monkeypatch):
 
     assert list(response) == [b"chunk"]
     assert seen[1] is seen[0] is not context
-    response.close()
+    assert get_current_context() is context
+
+
+def test_context_is_restored_when_closing_the_response_fails(context, monkeypatch):
+    seen = []
+
+    def odoo_call(self, environ, start_response):
+        def body():
+            try:
+                yield b"chunk"
+            finally:
+                seen.append(get_current_context())
+                raise RuntimeError("cleanup failed")
+
+        return body()
+
+    response = _application(monkeypatch, odoo_call)(dict(ENVIRON), lambda *args: None)
+    next(response)
+
+    with pytest.raises(RuntimeError, match="cleanup failed"):
+        response.close()
+    assert seen[0] is not context
     assert get_current_context() is context
 
 
