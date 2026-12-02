@@ -95,6 +95,14 @@ class RewriteMiddleware:
         real_ip = request.META.get("HTTP_X_REAL_IP")
         if real_ip:
             request.META["REMOTE_ADDR"] = real_ip
+        client = request.META.get("HTTP_X_SCOPE_CLIENT")
+        if client:
+            request.scope["client"] = (client, 0)
+        forwarded_for = request.META.get("HTTP_X_SCOPE_FORWARDED_FOR")
+        if forwarded_for:
+            request.scope["headers"].append(
+                (b"x-forwarded-for", forwarded_for.encode())
+            )
         query = request.META.get("HTTP_X_REWRITE_QUERY")
         if query:
             request.META["QUERY_STRING"] = query
@@ -460,9 +468,9 @@ def test_previous_context_is_dropped_when_the_context_cannot_be_created():
         assert client.get("/context").json() == {}
 
 
-async def get_async(path, query_string=b"q=1"):
+async def get_async(path, query_string=b"q=1", **headers):
     # AsyncClient sends an empty query string as str, ASGI servers send bytes.
-    return await AsyncClient().get(path, QUERY_STRING=query_string)
+    return await AsyncClient().get(path, QUERY_STRING=query_string, **headers)
 
 
 @pytest.mark.asyncio
@@ -475,3 +483,21 @@ async def test_rate_limit_applies_to_the_current_request_async():
 @pytest.mark.asyncio
 async def test_user_set_in_middleware_reaches_the_view_async():
     assert (await get_async("/context", b"user=1")).json()["user"] == "1"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("header", ["x-scope-client", "x-scope-forwarded-for"])
+async def test_route_allowlist_checks_the_ip_a_middleware_set_in_the_scope(header):
+    get_cache().config.set_endpoints(
+        [
+            {
+                "method": "GET",
+                "route": "/free",
+                "forceProtectionOff": False,
+                "allowedIPAddresses": ["10.1.1.1"],
+                "rateLimiting": {"enabled": False},
+            }
+        ]
+    )
+    assert (await get_async("/free", **{header: "10.1.1.1"})).status_code == 200
+    assert (await get_async("/free", **{header: "9.9.9.9"})).status_code == 403
