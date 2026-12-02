@@ -3,6 +3,7 @@
 from weakref import ref
 
 from aikido_zen.context import Context, current_context
+from aikido_zen.helpers.get_ip_from_request import get_ip_header_name
 from aikido_zen.helpers.logging import logger
 from .extract_body import extract_body_from_django_request
 from .extract_cookies import extract_cookies_from_django_request
@@ -14,7 +15,11 @@ def set_request_context(request):
         context = _create_context(request)
         if context is not None:
             # Old requests may outlive their response; avoid retaining our captured data.
-            setattr(request, "_aikido_zen_context", ref(context))
+            setattr(
+                request,
+                "_aikido_zen_context",
+                (ref(context), _request_values(request)),
+            )
             context.set_as_current_context()
             return
     except Exception as e:
@@ -29,8 +34,7 @@ def run_init_stage(request):
 
     # In a separate try-catch we set the context :
     try:
-        context_ref = request.__dict__.get("_aikido_zen_context")
-        context = context_ref() if context_ref is not None else None
+        context = _get_request_context(request)
         if context is None:
             context = _create_context(request)
         if context is None:
@@ -53,3 +57,35 @@ def _create_context(request):
         return None
     context.set_cookies(extract_cookies_from_django_request(request))
     return context
+
+
+def _get_request_context(request):
+    stored = request.__dict__.get("_aikido_zen_context")
+    if stored is None:
+        return None
+    context = stored[0]()
+    # A middleware can set the client IP or rewrite the path after the context was
+    # created, and the route and IP checks after the middleware must see that.
+    if context is not None and _request_values(request) != stored[1]:
+        context.set_request(request.META)
+        context.set_cookies(extract_cookies_from_django_request(request))
+        context.parsed_userinput = {}
+        context.protection_forced_off = None
+    return context
+
+
+def _request_values(request):
+    # An ASGI context reads request.scope, which a middleware changing META leaves as is.
+    if getattr(request, "scope", None) is not None:
+        return None
+    meta = request.META
+    # The method, URL and client IP of the context come from these values.
+    return (
+        meta.get("REQUEST_METHOD"),
+        meta.get("SCRIPT_NAME"),
+        meta.get("PATH_INFO"),
+        meta.get("QUERY_STRING"),
+        meta.get("REMOTE_ADDR"),
+        meta.get("HTTP_HOST"),
+        meta.get("HTTP_" + get_ip_header_name().upper().replace("-", "_")),
+    )

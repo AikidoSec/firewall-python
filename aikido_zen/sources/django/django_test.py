@@ -2,6 +2,7 @@ import asyncio
 import gc
 import json
 import logging
+import sqlite3
 from weakref import ref
 from wsgiref.util import FileWrapper, setup_testing_defaults
 from importlib import import_module
@@ -22,8 +23,10 @@ from django.http import FileResponse, HttpResponse, JsonResponse, StreamingHttpR
 from django.test import AsyncClient, Client, override_settings
 from django.urls import path
 
+import aikido_zen.sinks.sqlite3
 from aikido_zen.context import current_context, get_current_context
 from aikido_zen.context.users import set_user
+from aikido_zen.errors import AikidoSQLInjection
 from aikido_zen.thread.thread_cache import get_cache
 
 if not settings.configured:
@@ -73,6 +76,32 @@ async def run_inner_asgi_request(path):
         pass
 
     await ASGIHandler()(scope_for(path), receive, send)
+
+
+class SqlBeforeRewriteMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        sqlite3.connect(":memory:").cursor().execute("SELECT 1")
+        return self.get_response(request)
+
+
+class RewriteMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        real_ip = request.META.get("HTTP_X_REAL_IP")
+        if real_ip:
+            request.META["REMOTE_ADDR"] = real_ip
+        query = request.META.get("HTTP_X_REWRITE_QUERY")
+        if query:
+            request.META["QUERY_STRING"] = query
+        path = request.META.get("HTTP_X_REWRITE_PATH")
+        if path:
+            request.META["PATH_INFO"] = request.path_info = path
+        return self.get_response(request)
 
 
 class SetUserMiddleware:
@@ -178,12 +207,18 @@ async def nested_async_view(request):
     return JsonResponse({"after_inner_request": current_route()})
 
 
+def sql_view(request):
+    sqlite3.connect(":memory:").cursor().execute("SELECT '" + request.GET["q"] + "'")
+
+
 def current_context_view(request):
     context = get_current_context()
     if context is None:
         return JsonResponse({})
     user = context.user["id"] if context.user else None
-    return JsonResponse({"user": user, "body": context.body})
+    return JsonResponse(
+        {"user": user, "ip": context.remote_address, "body": context.body}
+    )
 
 
 urlpatterns = [
@@ -199,6 +234,7 @@ urlpatterns = [
     path("nested-async", nested_async_view),
     path("limited", ok),
     path("context", current_context_view),
+    path("sql", sql_view),
 ]
 
 
@@ -209,6 +245,7 @@ def run_around_tests():
     with override_settings(
         ROOT_URLCONF=__name__,
         MIDDLEWARE=[
+            f"{__name__}.RewriteMiddleware",
             f"{__name__}.SetUserMiddleware",
             "aikido_zen.middleware.AikidoDjangoMiddleware",
         ],
@@ -313,14 +350,20 @@ def send_message(message):
 
 
 def rate_limit_limited_route():
-    get_cache().config.endpoints = [
-        {
-            "method": "GET",
-            "route": "/limited",
-            "forceProtectionOff": False,
-            "rateLimiting": {"enabled": True, "maxRequests": 1, "windowSizeInMS": 1000},
-        }
-    ]
+    get_cache().config.set_endpoints(
+        [
+            {
+                "method": "GET",
+                "route": "/limited",
+                "forceProtectionOff": False,
+                "rateLimiting": {
+                    "enabled": True,
+                    "maxRequests": 1,
+                    "windowSizeInMS": 1000,
+                },
+            }
+        ]
+    )
     ipc = MagicMock()
     ipc.send_message.side_effect = send_message
     return patch("aikido_zen.background_process.ipc.IPCClient.get", return_value=ipc)
@@ -350,7 +393,64 @@ def test_body_is_added_to_the_context_the_middleware_used():
     response = Client().post(
         "/context?user=1", data={"name": "alice"}, content_type="application/json"
     )
-    assert response.json() == {"user": "1", "body": {"name": "alice"}}
+    assert response.json() == {
+        "user": "1",
+        "ip": "127.0.0.1",
+        "body": {"name": "alice"},
+    }
+
+
+def test_ip_set_by_a_middleware_reaches_the_view():
+    response = Client().get("/context", {"user": "1"}, HTTP_X_REAL_IP="9.9.9.9")
+    assert response.json() == {"user": "1", "ip": "9.9.9.9", "body": None}
+
+
+def test_route_allowlist_checks_the_ip_set_by_a_middleware():
+    get_cache().config.set_endpoints(
+        [
+            {
+                "method": "GET",
+                "route": "/free",
+                "forceProtectionOff": False,
+                "allowedIPAddresses": ["10.1.1.1"],
+                "rateLimiting": {"enabled": False},
+            }
+        ]
+    )
+    client = Client()
+    assert client.get("/free", HTTP_X_REAL_IP="10.1.1.1").status_code == 200
+    assert client.get("/free", HTTP_X_REAL_IP="9.9.9.9").status_code == 403
+
+
+def rewrite_after_a_query():
+    return override_settings(
+        MIDDLEWARE=[
+            f"{__name__}.SqlBeforeRewriteMiddleware",
+            f"{__name__}.RewriteMiddleware",
+        ]
+    )
+
+
+def test_query_rewritten_after_a_query_is_scanned(monkeypatch):
+    monkeypatch.setenv("AIKIDO_BLOCK", "1")
+    with rewrite_after_a_query(), pytest.raises(AikidoSQLInjection):
+        Client().get("/sql", {"q": "alice"}, HTTP_X_REWRITE_QUERY="q=x' OR '1'='1")
+
+
+def test_path_rewritten_after_a_query_decides_if_protection_is_off(monkeypatch):
+    monkeypatch.setenv("AIKIDO_BLOCK", "1")
+    get_cache().config.set_endpoints(
+        [
+            {
+                "method": "*",
+                "route": "/internal",
+                "forceProtectionOff": True,
+                "rateLimiting": {"enabled": False},
+            }
+        ]
+    )
+    with rewrite_after_a_query(), pytest.raises(AikidoSQLInjection):
+        Client().get("/internal", {"q": "x' OR '1'='1"}, HTTP_X_REWRITE_PATH="/sql")
 
 
 def test_previous_context_is_dropped_when_the_context_cannot_be_created():
