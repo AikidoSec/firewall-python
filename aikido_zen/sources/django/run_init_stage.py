@@ -67,7 +67,8 @@ def _get_request_context(request):
     # A middleware can set the client IP or rewrite the path after the context was
     # created, and the route and IP checks after the middleware must see that.
     if context is not None and _request_values(request) != stored[1]:
-        context.set_request(request.META)
+        scope = getattr(request, "scope", None)
+        context.set_request(request.META if scope is None else scope)
         context.set_cookies(extract_cookies_from_django_request(request))
         context.parsed_userinput = {}
         context.protection_forced_off = None
@@ -75,11 +76,19 @@ def _get_request_context(request):
 
 
 def _request_values(request):
-    # An ASGI context reads request.scope, which a middleware changing META leaves as is.
-    if getattr(request, "scope", None) is not None:
-        return None
-    meta = request.META
     # The method, URL and client IP of the context come from these values.
+    scope = getattr(request, "scope", None)
+    if scope is not None:
+        return (
+            scope.get("method"),
+            scope.get("root_path"),
+            scope.get("path"),
+            scope.get("query_string"),
+            scope.get("client"),
+            # A copy, because a middleware can change the list in place.
+            list(scope.get("headers") or ()),
+        )
+    meta = request.META
     return (
         meta.get("REQUEST_METHOD"),
         meta.get("SCRIPT_NAME"),
