@@ -56,18 +56,7 @@ class Context:
         self.cookies = {}
         self.query = {}
         self.protection_forced_off = None
-
-        # Parse WSGI/ASGI/... request :
-        self.method = self.remote_address = self.url = None
-        if source in WSGI_SOURCES:
-            set_wsgi_attributes_on_context(self, req)
-        elif source in ASGI_SOURCES:
-            set_asgi_attributes_on_context(self, req)
-
-        # Define variables using parsed request :
-        self.route = build_route_from_url(self.url)
-        self.route_params = extract_route_params(self.url)
-        self.subdomains = get_subdomains_from_url(self.url)
+        self.set_request(req)
 
         self.executed_middleware = False
         self.tracked_events = 0
@@ -100,6 +89,19 @@ class Context:
                 None,
             ),
         )
+
+    def set_request(self, req):
+        # Parse WSGI/ASGI/... request :
+        self.method = self.remote_address = self.url = None
+        if self.source in WSGI_SOURCES:
+            set_wsgi_attributes_on_context(self, req)
+        elif self.source in ASGI_SOURCES:
+            set_asgi_attributes_on_context(self, req)
+
+        # Define variables using parsed request :
+        self.route = build_route_from_url(self.url)
+        self.route_params = extract_route_params(self.url)
+        self.subdomains = get_subdomains_from_url(self.url)
 
     def set_as_current_context(self):
         """
