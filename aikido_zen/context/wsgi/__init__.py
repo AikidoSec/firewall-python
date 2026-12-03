@@ -7,6 +7,28 @@ from .extract_wsgi_headers import extract_wsgi_headers
 from .build_url_from_wsgi import build_url_from_wsgi
 from ..parse_cookies import parse_cookies
 
+# set_wsgi_attributes_on_context reads these keys and every HTTP_ header.
+REQUEST_KEYS = {
+    "REQUEST_METHOD",
+    "QUERY_STRING",
+    "REMOTE_ADDR",
+    "CONTENT_TYPE",
+    "PATH_INFO",
+    "SERVER_NAME",
+    "SERVER_PORT",
+    "wsgi.url_scheme",
+    "werkzeug.proxy_fix.orig",
+}
+
+
+def wsgi_request_values(environ):
+    """Returns the values set_wsgi_attributes_on_context reads from the environ"""
+    return {
+        key: value
+        for key, value in environ.items()
+        if key.startswith("HTTP_") or key in REQUEST_KEYS
+    }
+
 
 def set_wsgi_attributes_on_context(context, environ):
     """
