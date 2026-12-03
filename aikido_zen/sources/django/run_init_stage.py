@@ -3,7 +3,7 @@
 from weakref import ref
 
 from aikido_zen.context import Context, current_context
-from aikido_zen.helpers.get_ip_from_request import get_ip_header_name
+from aikido_zen.context.wsgi import wsgi_request_values
 from aikido_zen.helpers.logging import logger
 from .extract_body import extract_body_from_django_request
 from .extract_cookies import extract_cookies_from_django_request
@@ -14,11 +14,8 @@ def set_request_context(request):
     try:
         context = _create_context(request)
         if context is not None:
-            # Old requests may outlive their response; avoid retaining our captured data.
             setattr(
-                request,
-                "_aikido_zen_context",
-                (ref(context), _request_values(request)),
+                request, "_aikido_zen_context", (ref(context), _request_copy(request))
             )
             context.set_as_current_context()
             return
@@ -29,16 +26,16 @@ def set_request_context(request):
 
 
 def run_init_stage(request):
-    """Parse the body, run "init" stage with request_handler"""
+    """Parse request and body, run "init" stage with request_handler"""
     body = extract_body_from_django_request(request)
 
     # In a separate try-catch we set the context :
     try:
-        context = _get_request_context(request)
-        if context is None:
-            context = _create_context(request)
+        context = _get_request_context(request) or _create_context(request)
         if context is None:
             return
+        # Django caches request.COOKIES, so it is read only after the app's middleware.
+        context.set_cookies(extract_cookies_from_django_request(request))
         context.set_body(body)
         context.set_as_current_context()
 
@@ -50,51 +47,41 @@ def run_init_stage(request):
 
 def _create_context(request):
     if getattr(request, "scope", None) is not None:
-        context = Context(req=request.scope, source="django_async")
-    elif getattr(request, "META", None) is not None:
-        context = Context(req=request.META, source="django")
-    else:
-        return None
-    context.set_cookies(extract_cookies_from_django_request(request))
-    return context
+        return Context(req=request.scope, source="django_async")
+    if getattr(request, "META", None) is not None:
+        return Context(req=request.META, source="django")
+    return None
 
 
 def _get_request_context(request):
     stored = request.__dict__.get("_aikido_zen_context")
     if stored is None:
         return None
-    context = stored[0]()
-    # A middleware can set the client IP or rewrite the path after the context was
-    # created, and the route and IP checks after the middleware must see that.
-    if context is not None and _request_values(request) != stored[1]:
-        scope = getattr(request, "scope", None)
-        context.set_request(request.META if scope is None else scope)
-        context.set_cookies(extract_cookies_from_django_request(request))
-        context.parsed_userinput = {}
-        context.protection_forced_off = None
+    context_ref, copy = stored
+    context = context_ref()
+    if context is not None and _request_changed(request, copy):
+        context.set_request(_request_data(request))
     return context
 
 
-def _request_values(request):
-    # The method, URL and client IP of the context come from these values.
+def _request_changed(request, copy):
+    current = _request_copy(request)
+    if current == copy:
+        return False
+    if getattr(request, "scope", None) is not None:
+        return True
+    # Django adds its own keys to META, such as CSRF_COOKIE, which the parser ignores.
+    return wsgi_request_values(current) != wsgi_request_values(copy)
+
+
+def _request_data(request):
+    scope = getattr(request, "scope", None)
+    return request.META if scope is None else scope
+
+
+def _request_copy(request):
     scope = getattr(request, "scope", None)
     if scope is not None:
-        return (
-            scope.get("method"),
-            scope.get("root_path"),
-            scope.get("path"),
-            scope.get("query_string"),
-            scope.get("client"),
-            # A copy, because a middleware can change the list in place.
-            list(scope.get("headers") or ()),
-        )
-    meta = request.META
-    return (
-        meta.get("REQUEST_METHOD"),
-        meta.get("SCRIPT_NAME"),
-        meta.get("PATH_INFO"),
-        meta.get("QUERY_STRING"),
-        meta.get("REMOTE_ADDR"),
-        meta.get("HTTP_HOST"),
-        meta.get("HTTP_" + get_ip_header_name().upper().replace("-", "_")),
-    )
+        # A middleware can change the headers list in place.
+        return {**scope, "headers": list(scope.get("headers") or ())}
+    return dict(request.META)

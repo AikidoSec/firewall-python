@@ -15,7 +15,7 @@ from django.test import AsyncClient, Client, override_settings
 from django.urls import path
 
 import aikido_zen.sinks.sqlite3
-from aikido_zen.context import current_context, get_current_context
+from aikido_zen.context import Context, current_context, get_current_context
 from aikido_zen.context.users import set_user
 from aikido_zen.errors import AikidoSQLInjection
 from aikido_zen.thread.thread_cache import get_cache
@@ -36,14 +36,22 @@ class SqlBeforeRewriteMiddleware:
         return self.get_response(request)
 
 
+META_REWRITES = {
+    "HTTP_X_REAL_IP": "REMOTE_ADDR",
+    "HTTP_X_REWRITE_QUERY": "QUERY_STRING",
+    "HTTP_X_REWRITE_COOKIE": "HTTP_COOKIE",
+    "HTTP_X_REWRITE_USER_AGENT": "HTTP_USER_AGENT",
+}
+
+
 class RewriteMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        real_ip = request.META.get("HTTP_X_REAL_IP")
-        if real_ip:
-            request.META["REMOTE_ADDR"] = real_ip
+        for header, key in META_REWRITES.items():
+            if header in request.META:
+                request.META[key] = request.META[header]
         client = request.META.get("HTTP_X_SCOPE_CLIENT")
         if client:
             request.scope["client"] = (client, 0)
@@ -52,9 +60,6 @@ class RewriteMiddleware:
             request.scope["headers"].append(
                 (b"x-forwarded-for", forwarded_for.encode())
             )
-        query = request.META.get("HTTP_X_REWRITE_QUERY")
-        if query:
-            request.META["QUERY_STRING"] = query
         path = request.META.get("HTTP_X_REWRITE_PATH")
         if path:
             request.META["PATH_INFO"] = request.path_info = path
@@ -81,6 +86,16 @@ def sql_view(request):
     return HttpResponse("ok")
 
 
+def request_view(request):
+    context = get_current_context()
+    return JsonResponse(
+        {
+            "app_cookie": request.COOKIES.get("lang"),
+            "zen_user_agent": context.get_user_agent(),
+        }
+    )
+
+
 def current_context_view(request):
     context = get_current_context()
     if context is None:
@@ -96,6 +111,7 @@ urlpatterns = [
     path("free", ok),
     path("context", current_context_view),
     path("sql", sql_view),
+    path("request", request_view),
 ]
 
 
@@ -194,6 +210,34 @@ def test_route_allowlist_checks_the_ip_set_by_a_middleware():
     client = Client()
     assert client.get("/free", HTTP_X_REAL_IP="10.1.1.1").status_code == 200
     assert client.get("/free", HTTP_X_REAL_IP="9.9.9.9").status_code == 403
+
+
+def test_cookie_changed_by_a_middleware_reaches_the_view():
+    client = Client()
+    client.cookies["lang"] = "en"
+    response = client.get("/request", HTTP_X_REWRITE_COOKIE="lang=fr")
+    assert response.json()["app_cookie"] == "fr"
+
+
+def test_user_agent_changed_by_a_middleware_reaches_the_checks():
+    response = Client().get(
+        "/request",
+        HTTP_USER_AGENT="original",
+        HTTP_X_REWRITE_USER_AGENT="rewritten",
+    )
+    assert response.json()["zen_user_agent"] == "rewritten"
+
+
+def test_csrf_cookie_does_not_read_the_request_again():
+    client = Client()
+    client.cookies["csrftoken"] = "a" * 32
+    with override_settings(
+        MIDDLEWARE=["django.middleware.csrf.CsrfViewMiddleware"]
+    ), patch.object(
+        Context, "set_request", autospec=True, side_effect=Context.set_request
+    ) as set_request:
+        assert client.get("/free").status_code == 200
+    assert set_request.call_count == 1
 
 
 def rewrite_after_a_query():

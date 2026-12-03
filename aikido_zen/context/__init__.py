@@ -91,6 +91,8 @@ class Context:
         )
 
     def set_request(self, req):
+        self.parsed_userinput = {}
+        self.protection_forced_off = None
         # Parse WSGI/ASGI/... request :
         self.method = self.remote_address = self.url = None
         if self.source in WSGI_SOURCES:
