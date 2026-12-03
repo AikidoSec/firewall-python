@@ -73,7 +73,6 @@ class AikidoBackgroundProcess:
         event_scheduler = sched.scheduler(
             time.monotonic, time.sleep
         )  # Create an event scheduler
-        self.send_to_connection_manager(event_scheduler)
 
         api = ReportingApiHTTP(reporting_url=get_api_url())
         # We need to pass along the scheduler so that the heartbeat also gets sent
@@ -85,6 +84,7 @@ class AikidoBackgroundProcess:
         )
         time.sleep(2)  # Sleep 2 seconds to make sure modules get reported
         self.connection_manager.start(event_scheduler)
+        self.send_to_connection_manager(event_scheduler)
         event_scheduler.run()
 
     def send_to_connection_manager(self, event_scheduler):

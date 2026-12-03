@@ -2,6 +2,7 @@ import importlib
 import json
 import socket
 from multiprocessing import connection
+from queue import Queue
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -38,6 +39,43 @@ def test_event_is_not_acknowledged_when_enqueueing_fails():
         )
 
     connection.send_bytes.assert_not_called()
+
+
+def test_event_queued_before_the_connection_manager_exists_is_reported(monkeypatch):
+    background = importlib.import_module(
+        "aikido_zen.background_process.aikido_background_process"
+    )
+    reported = []
+
+    class ConnectionManager:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self, event_scheduler):
+            reported.append("started")
+
+        def report_api_event(self, event):
+            reported.append(event)
+
+    scheduler = Mock()
+    monkeypatch.setattr(background, "CloudConnectionManager", ConnectionManager)
+    monkeypatch.setattr(background, "ReportingApiHTTP", lambda **kwargs: None)
+    monkeypatch.setattr(
+        background, "sched", SimpleNamespace(scheduler=lambda *args: scheduler)
+    )
+    monkeypatch.setattr(
+        background, "time", SimpleNamespace(monotonic=None, sleep=lambda seconds: None)
+    )
+    process = object.__new__(background.AikidoBackgroundProcess)
+    process.queue = Queue()
+    process.connection_manager = None
+    event = {"type": "detected_attack"}
+    process.queue.put(event)
+
+    process.reporting_thread()
+
+    assert reported == ["started", event]
+    scheduler.run.assert_called_once()
 
 
 @pytest.mark.parametrize("failure", ["receive", "reply", "command"])
