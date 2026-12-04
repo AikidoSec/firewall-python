@@ -1,7 +1,8 @@
 import pytest
 from urllib.parse import parse_qs
 from aikido_zen.context import Context as ZenContext
-from aikido_zen.context.asgi import set_asgi_attributes_on_context
+from aikido_zen.context.asgi import REQUEST_KEYS, set_asgi_attributes_on_context
+from aikido_zen.test_utils import RecordingDict
 from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
     context_contains_sql_injection,
 )
@@ -348,3 +349,9 @@ def test_valid_utf8_query_matches_strict_decode():
     context = Context()
     set_asgi_attributes_on_context(context, scope)
     assert context.query == parse_qs(raw.decode("utf-8"))
+
+
+def test_request_keys_cover_every_key_the_parser_reads():
+    scope = RecordingDict(TEST_ASGI_SCOPE_1)
+    set_asgi_attributes_on_context(Context(), scope)
+    assert scope.read <= REQUEST_KEYS

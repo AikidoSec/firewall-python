@@ -7,6 +7,31 @@ from ..parse_cookies import parse_cookies
 from .normalize_asgi_headers import normalize_asgi_headers
 from .build_url_from_asgi import build_url_from_asgi
 
+# set_asgi_attributes_on_context reads these keys.
+REQUEST_KEYS = {
+    "method",
+    "headers",
+    "query_string",
+    "client",
+    "scheme",
+    "server",
+    "root_path",
+    "path",
+}
+
+
+def asgi_request_values(scope):
+    """Returns the values set_asgi_attributes_on_context reads from the scope"""
+    # Tuples, so that a list a middleware changes in place counts as a change,
+    # and a list it replaces with an equal tuple does not.
+    values = {
+        key: tuple(value) if isinstance(value, list) else value
+        for key, value in scope.items()
+        if key in REQUEST_KEYS and key != "headers"
+    }
+    values["headers"] = [tuple(pair) for pair in scope.get("headers", ())]
+    return values
+
 
 def set_asgi_attributes_on_context(context, scope):
     """

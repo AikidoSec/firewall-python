@@ -701,3 +701,20 @@ def test_streaming_response_can_still_capture_body_reads(body_app):
     response = body_app.test_client().post("/stream", data=b"original")
     assert response.get_data() == b"original"
     response.close()
+
+
+def test_request_with_the_aikido_middleware_is_read_once():
+    from flask import Flask
+    from aikido_zen.context import Context
+    from aikido_zen.middleware import AikidoFlaskMiddleware
+
+    current_context.set(None)
+    app = Flask(__name__)
+    app.add_url_rule("/", "index", lambda: "ok")
+    app.wsgi_app = AikidoFlaskMiddleware(app.wsgi_app)
+    with patch.object(
+        Context, "set_request", autospec=True, side_effect=Context.set_request
+    ) as set_request:
+        assert app.test_client().get("/").status_code == 200
+    current_context.set(None)
+    assert set_request.call_count == 1

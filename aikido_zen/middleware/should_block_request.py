@@ -9,9 +9,10 @@ from aikido_zen.ratelimiting.get_ratelimited_endpoint import get_ratelimited_end
 from aikido_zen.helpers.match_endpoints import match_endpoints
 
 
-def should_block_request():
+def should_block_request(req=None):
     """
     Checks for rate-limiting and checks if the current user is blocked.
+    req is the WSGI environ or ASGI scope as the middleware sees it.
     Returns one of:
         {"block": False}
         {"block": True, "type": "blocked", "trigger": "user"}
@@ -30,6 +31,8 @@ def should_block_request():
         # and to display a warning when a user or group is set after this has run.
         cache.middleware_installed = True
         context.executed_middleware = True
+        if req is not None:
+            context.update_request(req)
         context.set_as_current_context()
 
         # Bypassed IPs skip user blocking and rate limiting

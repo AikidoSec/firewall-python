@@ -2,6 +2,9 @@ import pytest
 import pickle
 import json
 from aikido_zen.context import Context, get_current_context, current_context
+from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
+    context_contains_sql_injection,
+)
 
 LEVELS_TOO_DEEP_TO_PARSE = 1_000_000
 
@@ -18,6 +21,17 @@ basic_wsgi_req = {
     "CONTENT_TYPE": "application/json",
     "REMOTE_ADDR": "198.51.100.23",
     "HTTP_USER_AGENT": "Mozilla/5.0",
+}
+
+basic_asgi_scope = {
+    "type": "http",
+    "method": "GET",
+    "headers": [],
+    "query_string": b"",
+    "client": ("1.1.1.1", 0),
+    "server": ("localhost", 80),
+    "scheme": "http",
+    "path": "/",
 }
 
 
@@ -77,6 +91,9 @@ def test_wsgi_context_1():
         "tracked_events_limit_warning_logged": False,
         "route_params": [],
         "protection_forced_off": None,
+        "request_values": {
+            k: v for k, v in wsgi_request.items() if k != "RANDOM_VALUE"
+        },
     }
     assert context.get_user_agent() is None
 
@@ -112,6 +129,9 @@ def test_wsgi_context_2():
         "tracked_events_limit_warning_logged": False,
         "route_params": [],
         "protection_forced_off": None,
+        "request_values": {
+            k: v for k, v in basic_wsgi_req.items() if k != "RANDOM_VALUE"
+        },
     }
     assert context.get_user_agent() == "Mozilla/5.0"
 
@@ -343,3 +363,75 @@ def test_set_bytes_with_json_prefix_too_deep_to_parse(opening):
     context = Context(req=basic_wsgi_req, body=body, source="flask")
     assert isinstance(context.body, str)
     assert context.body.endswith("1' OR 1=1 -- ")
+
+
+def test_update_request_reads_a_changed_value_again():
+    environ = dict(basic_wsgi_req)
+    context = Context(req=environ, source="flask")
+    context.user = {"id": "1"}
+    context.parsed_userinput = {"query": "cached"}
+    environ["REMOTE_ADDR"] = "9.9.9.9"
+    environ["HTTP_USER_AGENT"] = "rewritten"
+    context.update_request(environ)
+    assert context.remote_address == "9.9.9.9"
+    assert context.get_user_agent() == "rewritten"
+    assert context.user == {"id": "1"}
+    assert context.parsed_userinput == {}
+
+
+@pytest.mark.parametrize(
+    "source, req, change",
+    [
+        ("flask", basic_wsgi_req, {"RANDOM_VALUE": "changed", "CSRF_COOKIE": "secret"}),
+        ("starlette", basic_asgi_scope, {"app": "set by Starlette"}),
+        (
+            "starlette",
+            dict(basic_asgi_scope, headers=[[b"user-agent", b"ua"]]),
+            {"headers": [(b"user-agent", b"ua")]},
+        ),
+    ],
+)
+def test_update_request_ignores_keys_the_parser_does_not_read(source, req, change):
+    req = dict(req)
+    context = Context(req=req, source=source)
+    context.parsed_userinput = {"query": "cached"}
+    req.update(change)
+    context.update_request(req)
+    assert context.parsed_userinput == {"query": "cached"}
+
+
+def test_update_request_reads_asgi_headers_changed_in_place():
+    scope = dict(basic_asgi_scope, headers=[])
+    context = Context(req=scope, source="starlette")
+    scope["headers"].append((b"user-agent", b"new"))
+    context.update_request(scope)
+    assert context.get_user_agent() == "new"
+
+
+def test_update_request_reads_an_asgi_header_list_pair_changed_in_place():
+    scope = dict(basic_asgi_scope, headers=[[b"user-agent", b"old"]])
+    context = Context(req=scope, source="starlette")
+    scope["headers"][0][1] = b"new"
+    context.update_request(scope)
+    assert context.get_user_agent() == "new"
+
+
+def test_update_request_reads_an_asgi_client_list_changed_in_place():
+    scope = dict(basic_asgi_scope, client=["1.1.1.1", 0])
+    context = Context(req=scope, source="starlette")
+    scope["client"][0] = "9.9.9.9"
+    context.update_request(scope)
+    assert context.remote_address == "9.9.9.9"
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [("HTTP_X_TENANT", "1' OR 1=1 -- "), ("QUERY_STRING", "tenant=1' OR 1=1 -- ")],
+)
+def test_update_request_keeps_scanning_a_value_a_middleware_moved_out(key, value):
+    environ = dict(basic_wsgi_req, **{key: value})
+    context = Context(req=environ, source="flask")
+    environ[key] = ""
+    context.update_request(environ)
+    sql = "SELECT * FROM t WHERE tenant = '1' OR 1=1 -- '"
+    assert context_contains_sql_injection(sql, "op", context, "mysql")
