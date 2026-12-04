@@ -27,7 +27,7 @@ def asgi_request_values(scope):
     values = {
         key: tuple(value) if isinstance(value, list) else value
         for key, value in scope.items()
-        if key in REQUEST_KEYS
+        if key in REQUEST_KEYS and key != "headers"
     }
     values["headers"] = [tuple(pair) for pair in scope.get("headers", ())]
     return values
