@@ -47,7 +47,7 @@ def test_dangerous_response_with_firewall():
         'pathToPayload': '.dog_name.[0]',
         'payload': '"Dangerous bobby\\", 1); -- "',
         'source': "body",
-        'user': None
+        'user': {'id': '100', 'name': 'test user'}
     }
 
     assert attacks[0]["request"]["source"] == "django"
