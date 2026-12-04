@@ -22,12 +22,15 @@ REQUEST_KEYS = {
 
 def asgi_request_values(scope):
     """Returns the values set_asgi_attributes_on_context reads from the scope"""
-    # Lists are copied, because a middleware can change them in place.
-    return {
-        key: list(value) if isinstance(value, list) else value
+    # Tuples, so that a list a middleware changes in place counts as a change,
+    # and a list it replaces with an equal tuple does not.
+    values = {
+        key: tuple(value) if isinstance(value, list) else value
         for key, value in scope.items()
         if key in REQUEST_KEYS
     }
+    values["headers"] = [tuple(pair) for pair in scope.get("headers", ())]
+    return values
 
 
 def set_asgi_attributes_on_context(context, scope):
