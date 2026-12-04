@@ -88,6 +88,9 @@ def extract_strings_and_nesting(obj, path_to_payload):
                 jwt[1], path_to_payload + [{"type": "jwt"}]
             )
             for k, v in child_results.items():
+                if k == "iss":
+                    # The claim name can match a host named iss.
+                    continue
                 results[k] = v
 
     return results, nesting

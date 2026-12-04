@@ -408,4 +408,9 @@ def test_jwt_with_non_object_payload():
     )
 
 
+def test_ignores_jwt_issuer_claim_names():
+    jwt = fake_jwt('{"iss": {"name": "x"}, "act": {"iss": "https://example.com"}}')
+    assert "iss" not in extract_strings_from_user_input({"token": jwt})
+
+
 # To run the tests, use the command: pytest <filename>.py
