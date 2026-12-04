@@ -1,27 +1,10 @@
 from aikido_zen.context import Context
 from aikido_zen.context.wsgi import REQUEST_KEYS
-
-
-class RecordingEnviron(dict):
-    def __init__(self, items):
-        super().__init__(items)
-        self.read = set()
-
-    def __getitem__(self, key):
-        self.read.add(key)
-        return super().__getitem__(key)
-
-    def get(self, key, default=None):
-        self.read.add(key)
-        return super().get(key, default)
-
-    def __contains__(self, key):
-        self.read.add(key)
-        return super().__contains__(key)
+from aikido_zen.test_utils import RecordingDict
 
 
 def test_request_keys_cover_every_key_the_parser_reads():
-    environ = RecordingEnviron(
+    environ = RecordingDict(
         {
             "REQUEST_METHOD": "GET",
             "PATH_INFO": "/",

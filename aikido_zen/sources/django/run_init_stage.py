@@ -3,7 +3,6 @@
 from weakref import ref
 
 from aikido_zen.context import Context, current_context
-from aikido_zen.context.wsgi import wsgi_request_values
 from aikido_zen.helpers.logging import logger
 from .extract_body import extract_body_from_django_request
 from .extract_cookies import extract_cookies_from_django_request
@@ -14,9 +13,7 @@ def set_request_context(request):
     try:
         context = _create_context(request)
         if context is not None:
-            setattr(
-                request, "_aikido_zen_context", (ref(context), _request_copy(request))
-            )
+            setattr(request, "_aikido_zen_context", ref(context))
             context.set_as_current_context()
             return
     except Exception as e:
@@ -54,34 +51,13 @@ def _create_context(request):
 
 
 def _get_request_context(request):
-    stored = request.__dict__.get("_aikido_zen_context")
-    if stored is None:
-        return None
-    context_ref, copy = stored
-    context = context_ref()
-    if context is not None and _request_changed(request, copy):
-        context.set_request(_request_data(request))
+    context_ref = request.__dict__.get("_aikido_zen_context")
+    context = context_ref() if context_ref is not None else None
+    if context is not None:
+        context.update_request(_request_data(request))
     return context
-
-
-def _request_changed(request, copy):
-    current = _request_copy(request)
-    if current == copy:
-        return False
-    if getattr(request, "scope", None) is not None:
-        return True
-    # Django adds its own keys to META, such as CSRF_COOKIE, which the parser ignores.
-    return wsgi_request_values(current) != wsgi_request_values(copy)
 
 
 def _request_data(request):
     scope = getattr(request, "scope", None)
     return request.META if scope is None else scope
-
-
-def _request_copy(request):
-    scope = getattr(request, "scope", None)
-    if scope is not None:
-        # A middleware can change the headers list in place.
-        return {**scope, "headers": list(scope.get("headers") or ())}
-    return dict(request.META)

@@ -19,7 +19,7 @@ class AikidoFlaskMiddleware:
             )
 
     def __call__(self, environ, start_response):
-        result = should_block_request()
+        result = should_block_request(environ)
         if result["block"] is not True or self.Response is None:
             return self.app(environ, start_response)
 

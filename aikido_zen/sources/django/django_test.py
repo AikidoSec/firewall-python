@@ -166,6 +166,15 @@ def test_rate_limit_applies_to_the_current_request():
         assert client.get("/free").status_code == 200
 
 
+def test_rate_limit_checks_the_path_and_ip_set_by_a_middleware():
+    with rate_limit_limited_route():
+        response = Client().get(
+            "/free", HTTP_X_REWRITE_PATH="/limited", HTTP_X_REAL_IP="9.9.9.9"
+        )
+    assert response.status_code == 429
+    assert response.content == b"You are rate limited by Zen. (Your IP: 9.9.9.9)"
+
+
 def test_user_set_in_middleware_reaches_the_view():
     client = Client()
     assert client.get("/context", {"user": "1"}).json()["user"] == "1"
@@ -288,6 +297,14 @@ async def test_rate_limit_applies_to_the_current_request_async():
     with rate_limit_limited_route():
         assert (await get_async("/limited")).status_code == 429
         assert (await get_async("/free")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_checks_the_ip_a_middleware_set_in_the_scope():
+    with rate_limit_limited_route():
+        response = await get_async("/limited", **{"x-scope-client": "9.9.9.9"})
+    assert response.status_code == 429
+    assert response.content == b"You are rate limited by Zen. (Your IP: 9.9.9.9)"
 
 
 @pytest.mark.asyncio

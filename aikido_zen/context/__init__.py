@@ -12,8 +12,8 @@ from urllib.parse import parse_qs
 from aikido_zen.helpers.build_route_from_url import build_route_from_url
 from aikido_zen.helpers.get_subdomains_from_url import get_subdomains_from_url
 from aikido_zen.helpers.logging import logger
-from .wsgi import set_wsgi_attributes_on_context
-from .asgi import set_asgi_attributes_on_context
+from .wsgi import set_wsgi_attributes_on_context, wsgi_request_values
+from .asgi import set_asgi_attributes_on_context, asgi_request_values
 from .extract_route_params import extract_route_params
 from ..helpers.headers import Headers
 
@@ -22,6 +22,22 @@ current_context = contextvars.ContextVar("current_context", default=None)
 
 WSGI_SOURCES = ["django", "flask", "odoo"]
 ASGI_SOURCES = ["quart", "django_async", "starlette"]
+
+
+def _request_values(source, req):
+    if source in WSGI_SOURCES:
+        return wsgi_request_values(req)
+    if source in ASGI_SOURCES:
+        return asgi_request_values(req)
+    return None
+
+
+def _keep_previous_values(previous, current):
+    for key, values in previous.items():
+        kept = [value for value in values if value not in current.get(key, [])]
+        if kept:
+            # Before the current values, because a lookup returns the last one.
+            current[key] = kept + current.get(key, [])
 
 
 def get_current_context():
@@ -93,6 +109,7 @@ class Context:
     def set_request(self, req):
         self.parsed_userinput = {}
         self.protection_forced_off = None
+        self.request_values = _request_values(self.source, req)
         # Parse WSGI/ASGI/... request :
         self.method = self.remote_address = self.url = None
         if self.source in WSGI_SOURCES:
@@ -104,6 +121,17 @@ class Context:
         self.route = build_route_from_url(self.url)
         self.route_params = extract_route_params(self.url)
         self.subdomains = get_subdomains_from_url(self.url)
+
+    def update_request(self, req):
+        """Reads the request again when a value the parser reads has changed"""
+        if _request_values(self.source, req) == self.request_values:
+            return
+        headers, query, cookies = self.headers, self.query, self.cookies
+        self.set_request(req)
+        # A middleware can move a value out of the request, so it stays scanned.
+        _keep_previous_values(headers, self.headers)
+        _keep_previous_values(query, self.query)
+        self.cookies = {**cookies, **self.cookies}
 
     def set_as_current_context(self):
         """

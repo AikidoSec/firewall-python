@@ -11,7 +11,7 @@ class AikidoASGIMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        result = should_block_request()
+        result = should_block_request(scope)
         if result["block"] is not True:
             return await self.app(scope, receive, send)
 

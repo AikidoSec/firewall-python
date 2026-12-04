@@ -64,6 +64,14 @@ def test_bypassed_ip_skips_user_blocking():
     assert should_block_request() == {"block": False}
 
 
+def test_marks_the_middleware_installed_when_the_re_read_fails():
+    context = test_utils.generate_and_set_context()
+    with patch.object(context, "update_request", side_effect=Exception):
+        assert should_block_request({}) == {"block": False}
+    assert get_cache().middleware_installed == True
+    assert context.executed_middleware == True
+
+
 def test_cache_ipc_with_endpoints():
     test_utils.generate_and_set_context(user={"id": "456"}, route="/posts/:id")
     set_rate_limit_group("my_group")
