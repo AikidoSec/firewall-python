@@ -5,6 +5,8 @@ import pytest
 from werkzeug.test import create_environ
 from werkzeug.wrappers import Request
 
+from aikido_zen.context import Context, current_context
+from aikido_zen.thread.thread_cache import get_cache
 from .flask import AikidoFlaskMiddleware
 
 
@@ -125,3 +127,26 @@ def test_passthrough_preserves_request_for_streaming(decision):
     finally:
         body.close()
         environ["werkzeug.request"] = None
+
+
+def test_checks_the_ip_an_earlier_middleware_set():
+    environ = create_environ("/", environ_base={"REMOTE_ADDR": "1.1.1.1"})
+    context = Context(req=environ, source="flask")
+    context.user = {"id": "123"}
+    context.set_as_current_context()
+    get_cache().config.blocked_uids = ["123"]
+    get_cache().config.set_bypassed_ips(["9.9.9.9"])
+
+    def earlier_middleware(environ, start_response):
+        environ["REMOTE_ADDR"] = "9.9.9.9"
+        return AikidoFlaskMiddleware(app)(environ, start_response)
+
+    def app(environ, start_response):
+        start_response("200 OK", [])
+        return [b"ok"]
+
+    try:
+        assert b"".join(earlier_middleware(environ, lambda *args: None)) == b"ok"
+    finally:
+        current_context.set(None)
+        get_cache().reset()

@@ -19,7 +19,8 @@ class AikidoDjangoMiddleware:
             )
 
     def __call__(self, request):
-        result = should_block_request()
+        req = getattr(request, "scope", None) or getattr(request, "META", None)
+        result = should_block_request(req)
         if result["block"] is not True or self.HttpResponse is None:
             return self.get_response(request)
 
