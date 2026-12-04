@@ -1,4 +1,5 @@
 import base64
+import json
 import pytest
 from unittest.mock import MagicMock, patch
 from aikido_zen.helpers.extract_strings_from_user_input import (
@@ -6,6 +7,10 @@ from aikido_zen.helpers.extract_strings_from_user_input import (
     extract_strings_from_user_input,
     extract_strings_from_user_input_cached,
 )
+from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
+    context_contains_sql_injection,
+)
+import aikido_zen.test_utils as test_utils
 from collections import OrderedDict, ChainMap
 
 
@@ -373,6 +378,33 @@ def test_deeply_nested_jwt_payload_keeps_other_strings():
             "not_used": ".",
             jwt: ".not_used",
         }
+    )
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"name": "1' OR '1'='1", "iss": "1' OR '1'='1"},
+        {"name": "1' OR '1'='1", "<jwt>.iss": "1' OR '1'='1"},
+        {"iss": {"tenant": "1' OR '1'='1"}},
+        {"iss": fake_jwt(json.dumps({"name": "1' OR '1'='1"}))},
+    ],
+)
+def test_jwt_issuer_does_not_hide_values(claims):
+    attack = "1' OR '1'='1"
+    result = context_contains_sql_injection(
+        sql=f"SELECT * FROM users WHERE name = '{attack}'",
+        operation="mysqlclient.query",
+        context=test_utils.generate_and_set_context(value=fake_jwt(json.dumps(claims))),
+        dialect="mysql",
+    )
+    assert result["payload"] == attack
+
+
+def test_jwt_with_non_object_payload():
+    jwt = fake_jwt('["a"]')
+    assert extract_strings_from_user_input({"t": jwt}) == from_obj(
+        {"t": ".", jwt: ".t", "a": ".t<jwt>.[0]", "['a']": ".t<jwt>"}
     )
 
 
