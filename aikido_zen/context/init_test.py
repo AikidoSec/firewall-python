@@ -384,6 +384,11 @@ def test_update_request_reads_a_changed_value_again():
     [
         ("flask", basic_wsgi_req, {"RANDOM_VALUE": "changed", "CSRF_COOKIE": "secret"}),
         ("starlette", basic_asgi_scope, {"app": "set by Starlette"}),
+        (
+            "starlette",
+            dict(basic_asgi_scope, headers=[[b"user-agent", b"ua"]]),
+            {"headers": [(b"user-agent", b"ua")]},
+        ),
     ],
 )
 def test_update_request_ignores_keys_the_parser_does_not_read(source, req, change):
@@ -399,6 +404,14 @@ def test_update_request_reads_asgi_headers_changed_in_place():
     scope = dict(basic_asgi_scope, headers=[])
     context = Context(req=scope, source="starlette")
     scope["headers"].append((b"user-agent", b"new"))
+    context.update_request(scope)
+    assert context.get_user_agent() == "new"
+
+
+def test_update_request_reads_an_asgi_header_list_pair_changed_in_place():
+    scope = dict(basic_asgi_scope, headers=[[b"user-agent", b"old"]])
+    context = Context(req=scope, source="starlette")
+    scope["headers"][0][1] = b"new"
     context.update_request(scope)
     assert context.get_user_agent() == "new"
 
