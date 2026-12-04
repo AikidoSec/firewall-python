@@ -79,14 +79,13 @@ def extract_strings_and_nesting(obj, path_to_payload):
         results[obj] = build_path_to_payload(path_to_payload)
         jwt = try_decode_as_jwt(obj)
         if jwt[0]:
-            claims = jwt[1]
-            issuer = claims.get("iss") if isinstance(claims, dict) else None
+            issuer = jwt[1].get("iss") if isinstance(jwt[1], dict) else None
             # The issuer is often a URL, which causes false positives. An issuer that
             # is itself a JWT stays, so the claims inside it are still scanned.
             if isinstance(issuer, str) and not try_decode_as_jwt(issuer)[0]:
-                del claims["iss"]
+                del jwt[1]["iss"]
             child_results, _ = extract_strings_and_nesting(
-                claims, path_to_payload + [{"type": "jwt"}]
+                jwt[1], path_to_payload + [{"type": "jwt"}]
             )
             for k, v in child_results.items():
                 results[k] = v
