@@ -110,3 +110,8 @@ def test_fragment_identifiers():
 
     url2 = "http://localhost:8080/app/shell/#/path/to/resource"
     assert extract_route_params(url2) == []
+
+
+def test_values_of_the_path_cut_at_a_delimiter_stay_scanned():
+    url = "http://localhost:8080/users/x' OR 1=1%3Bcolor=red"
+    assert "x' OR 1=1" in extract_route_params(url)
