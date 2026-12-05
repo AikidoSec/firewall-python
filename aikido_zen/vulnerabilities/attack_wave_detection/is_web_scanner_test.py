@@ -51,3 +51,15 @@ def test_foreign_extension_only_on_404():
     assert not is_web_scanner(get_test_context("/admin.php", "GET"), 301)
     assert is_web_scanner(get_test_context("/app.jsp", "GET"), 404)
     assert not is_web_scanner(get_test_context("/app.jsp", "GET"), 200)
+
+
+def test_scanner_path_ending_in_a_delimiter_is_still_a_scanner():
+    context = get_test_context("/:secret", "GET")
+    context.url = "http://example.com/backup.sql%3Bx"
+    assert is_web_scanner(context, 404)
+
+
+def test_path_with_a_literal_percent_is_not_a_scanner():
+    context = get_test_context("/files/100%", "GET")
+    context.url = "http://example.com/files/100%"
+    assert not is_web_scanner(context, 404)

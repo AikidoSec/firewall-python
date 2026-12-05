@@ -79,3 +79,12 @@ def test_build_url_from_wsgi_missing_scheme():
     request = {"HTTP_HOST": "example.com", "PATH_INFO": "/path/to/resource"}
     with pytest.raises(KeyError):
         build_url_from_wsgi(request)
+
+
+def test_build_url_from_wsgi_keeps_decoded_delimiters_in_the_path():
+    request = {
+        "wsgi.url_scheme": "http",
+        "HTTP_HOST": "example.com",
+        "PATH_INFO": "/shell/true;id?x#y",
+    }
+    assert build_url_from_wsgi(request) == "http://example.com/shell/true%3Bid%3Fx%23y"
