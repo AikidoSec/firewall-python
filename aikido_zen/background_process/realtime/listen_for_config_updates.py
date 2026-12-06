@@ -31,6 +31,17 @@ def listen_for_config_updates(connection_manager, event_scheduler):
     token = connection_manager.token
     last_updated_at = connection_manager.conf.last_updated_at
     last_config_refresh_started_at = None
+    # The stream sends config-updated on connect, right after the first poll fetched Sidequest.
+    last_sidequest_refresh_at = time.monotonic()
+
+    def refresh_sidequest():
+        nonlocal last_sidequest_refresh_at
+
+        now = time.monotonic()
+        if now - last_sidequest_refresh_at < CONFIG_REFRESH_THROTTLE_SECONDS:
+            return
+        last_sidequest_refresh_at = now
+        connection_manager.update_sidequest()
 
     def config_update_arrived_too_fast():
         nonlocal last_config_refresh_started_at
@@ -49,8 +60,19 @@ def listen_for_config_updates(connection_manager, event_scheduler):
         nonlocal last_updated_at
 
         logger.debug("SSE event received: %s", event.event)
+        if event.event == "sidequest-ips-changed":
+            try:
+                change = json.loads(event.data)
+            except ValueError:
+                logger.debug("SSE sidequest-ips-changed event has invalid payload")
+                return
+            # Applied right away, because the scheduler only wakes up for its next due event.
+            connection_manager.sidequest.apply_ip_changes(change)
+            return
         if event.event != "config-updated":
             return
+
+        refresh_sidequest()
 
         try:
             payload = json.loads(event.data)

@@ -59,6 +59,9 @@ def poll_for_changes(
     except Exception as e:
         logger.error("Failed to check for config updates due to error : %s", e)
 
+    # Sidequest has its own config, so fetch it on every poll, also when the regular config didn't change.
+    connection_manager.update_sidequest()
+
     # Set a timeout for `POLL_FOR_CONFIG_CHANGES_INTERVAL` seconds until this function
     # Gets called again
     event_scheduler.enter(

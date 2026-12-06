@@ -121,3 +121,4 @@ def test_api_error_handling(event_scheduler, caplog):
             "Failed to check for config updates due to error : Request timed out"
             in caplog.text
         )
+        assert connection_manager.update_sidequest.call_count == 2

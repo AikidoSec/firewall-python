@@ -49,6 +49,9 @@ def process(connection_manager, request, queue):
                 "type": "bot-blocking",
             }
 
+    sidequest = connection_manager.sidequest
+    if sidequest.is_sidequest_ip(ip):
+        return {"blocked": False, "sidequest": sidequest.settings}
     return {
         "blocked": False,
     }
