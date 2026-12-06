@@ -115,3 +115,9 @@ def test_fragment_identifiers():
 def test_values_of_the_path_cut_at_a_delimiter_stay_scanned():
     url = "http://localhost:8080/users/x' OR 1=1%3Bcolor=red"
     assert "x' OR 1=1" in extract_route_params(url)
+
+
+def test_whole_path_is_scanned_as_the_app_received_it():
+    url = "http://localhost:8080/ls /etc%3Bid"
+    assert "ls /etc;id" in extract_route_params(url)
+    assert "ls /etc%3Bid" not in extract_route_params(url)

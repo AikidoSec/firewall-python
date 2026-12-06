@@ -1,28 +1,43 @@
-"""
-Helper function file, see function definitions for more info
-"""
+import re
 
-_NEEDS_QUOTING = (";", "?", "#", "%3B", "%3F", "%23", "%25")
-_QUOTED = str.maketrans({"%": "%25", ";": "%3B", "?": "%3F", "#": "%23"})
+# % is escaped too, so that unquote_path_delimiters gives back the decoded path exactly.
+_ESCAPES = {
+    ";": "%3B",
+    "?": "%3F",
+    "#": "%23",
+    "\t": "%09",
+    "\n": "%0A",
+    "\r": "%0D",
+    "%": "%25",
+}
+_QUOTED = str.maketrans(_ESCAPES)
+_ESCAPE_SEQUENCE = re.compile("|".join(_ESCAPES.values()))
+_UNESCAPED = {escape: char for char, escape in _ESCAPES.items()}
+_NEEDS_QUOTING = re.compile(r"[;?#\t\n\r]|" + _ESCAPE_SEQUENCE.pattern)
 
 
 def quote_path_delimiters(path):
     """
-    Servers decode the path, so a decoded ;, ? or # would end it when the URL is parsed
-    again. This percent-encodes %, ;, ? and # so the path stays whole inside a URL.
-    A path without ;, ? or # or an escape sequence like %3B stays as it is, so its route
-    does not change, and a URL that was not quoted holds nothing that
+    Escapes the characters of a decoded path that urlparse would change: it ends the path
+    at ; ? or # and drops tabs and line breaks.
+    A path without them, or without an escape sequence like %3B, stays as it is: its
+    route does not change, and a URL that was not quoted holds nothing that
     unquote_path_delimiters would rewrite.
     """
-    # Checking the single characters first is faster, and few paths contain them.
-    if ("%" in path or ";" in path or "?" in path or "#" in path) and any(
-        part in path for part in _NEEDS_QUOTING
-    ):
+    # Few paths contain one of these characters, and checking them first is faster.
+    if (
+        "%" in path
+        or ";" in path
+        or "?" in path
+        or "#" in path
+        or "\n" in path
+        or "\r" in path
+        or "\t" in path
+    ) and _NEEDS_QUOTING.search(path):
         return path.translate(_QUOTED)
     return path
 
 
 def unquote_path_delimiters(url):
     """Reverses quote_path_delimiters"""
-    url = url.replace("%3B", ";").replace("%3F", "?").replace("%23", "#")
-    return url.replace("%25", "%")
+    return _ESCAPE_SEQUENCE.sub(lambda match: _UNESCAPED[match.group()], url)

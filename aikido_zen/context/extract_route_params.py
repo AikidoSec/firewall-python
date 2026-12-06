@@ -9,12 +9,17 @@ from aikido_zen.helpers.quote_path_delimiters import unquote_path_delimiters
 def extract_route_params(url):
     """Will try and build an array of user input based on the url"""
     results = _route_params(url)
-    if url and "%" in url:
-        # The old reading cut the path at a delimiter. Its values were scanned before, so they still are.
-        decoded_url = unquote_path_delimiters(url)
-        if decoded_url != url:
-            results += [p for p in _route_params(decoded_url) if p not in results]
-    return results
+    if not url or "%" not in url:
+        return results
+    decoded_url = unquote_path_delimiters(url)
+    if decoded_url == url:
+        return results
+
+    # The whole path is scanned as the app received it, not as it is quoted in the URL.
+    whole_path = (try_parse_url_path(url) or "/")[1:]
+    results = [unquote_path_delimiters(r) if r == whole_path else r for r in results]
+    # The old reading cut the path at a delimiter, and its values were scanned before.
+    return results + [r for r in _route_params(decoded_url) if r not in results]
 
 
 def _route_params(url):

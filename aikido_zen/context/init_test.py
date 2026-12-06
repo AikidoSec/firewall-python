@@ -348,7 +348,7 @@ def test_set_bytes_with_json_prefix_too_deep_to_parse(opening):
     assert context.body.endswith("1' OR 1=1 -- ")
 
 
-@pytest.mark.parametrize("delimiter", [";", "?", "#"])
+@pytest.mark.parametrize("delimiter", [";", "?", "#", "\n", "\r", "\t"])
 @pytest.mark.parametrize(
     "source, req",
     [
@@ -383,3 +383,9 @@ def test_route_keeps_the_path_after_a_decoded_delimiter():
         req=dict(basic_wsgi_req, PATH_INFO="/files?/private"), source="flask"
     )
     assert context.route == "/files%3F/private"
+
+
+def test_a_command_split_over_path_segments_is_scanned_whole():
+    path = "/ls /etc;id"
+    context = Context(req=dict(basic_wsgi_req, PATH_INFO=path), source="django")
+    assert "ls /etc;id" in context.route_params
