@@ -19,7 +19,8 @@ def extract_route_params(url):
     whole_path = (try_parse_url_path(url) or "/")[1:]
     results = [unquote_path_delimiters(r) if r == whole_path else r for r in results]
     # The old reading cut the path at a delimiter, and its values were scanned before.
-    return results + [r for r in _route_params(decoded_url) if r not in results]
+    results += _route_params(decoded_url)
+    return list(dict.fromkeys(results))
 
 
 def _route_params(url):

@@ -121,3 +121,7 @@ def test_whole_path_is_scanned_as_the_app_received_it():
     url = "http://localhost:8080/ls /etc%3Bid"
     assert "ls /etc;id" in extract_route_params(url)
     assert "ls /etc%3Bid" not in extract_route_params(url)
+
+
+def test_a_single_segment_path_with_a_delimiter_is_listed_once():
+    assert extract_route_params("http://localhost:8080/x%3B") == ["x;"]
