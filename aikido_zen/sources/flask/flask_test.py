@@ -323,6 +323,80 @@ def test_blocked_before_flask_releases_outer_request(body_app, monkeypatch):
     assert request_ref() is None
 
 
+@pytest.fixture
+def sidequest_app(body_app, monkeypatch):
+    from types import SimpleNamespace
+
+    import aikido_zen.sources.functions.sidequest as sidequest
+
+    lookups = []
+    answers = []
+
+    def should_block():
+        get_current_context().sidequest_settings = {
+            "responseTimeoutMs": 500,
+            "maxInflightRequests": 2,
+        }
+
+    def post(url, json, headers, timeout):
+        lookups.append(json)
+        data = answers.pop(0)
+        return SimpleNamespace(status_code=200 if data else 204, json=lambda: data)
+
+    monkeypatch.setenv("AIKIDO_TOKEN", "AIK_test")
+    monkeypatch.setattr(aikido_zen.sources.flask, "should_block", should_block)
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    return body_app, lookups, answers
+
+
+def test_sidequest_decoy_is_served_instead_of_the_app(sidequest_app):
+    import base64
+    from werkzeug.test import Client
+
+    app, lookups, answers = sidequest_app
+    decoy = {
+        "kind": "decoy",
+        "status": 200,
+        "headers": {"Content-Type": "application/zip"},
+        "bodyBase64": base64.b64encode(b"PK fake").decode(),
+    }
+    answers.extend([decoy, decoy])
+
+    @app.get("/backups.zip")
+    def view():
+        pytest.fail("The app ran for a decoy")
+
+    client = Client(app)
+    overrides = {"REMOTE_ADDR": "1.2.3.4"}
+    response = client.get("/backups%2Ezip?token=1", environ_overrides=overrides)
+    assert response.status_code == 200
+    assert response.headers["Content-Type"] == "application/zip"
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.data == b"PK fake"
+    head = client.head("/backups.zip", environ_overrides=overrides)
+    assert head.data == b""
+    assert head.headers["Content-Length"] == str(len(b"PK fake"))
+    assert lookups == [
+        {"ipAddress": "1.2.3.4", "method": "GET", "path": "/backups%2Ezip"},
+        {"ipAddress": "1.2.3.4", "method": "HEAD", "path": "/backups.zip"},
+    ]
+
+
+def test_sidequest_miss_runs_the_app(sidequest_app):
+    from werkzeug.test import Client
+
+    app, lookups, answers = sidequest_app
+    answers.append(None)
+
+    @app.get("/")
+    def view():
+        return "app"
+
+    response = Client(app).get("/", environ_overrides={"REMOTE_ADDR": "1.2.3.4"})
+    assert response.data == b"app"
+    assert len(lookups) == 1
+
+
 def test_client_ip_matches_proxy_fix_with_the_same_hop_count(body_app, monkeypatch):
     from flask import request
     from werkzeug.middleware.proxy_fix import ProxyFix

@@ -69,7 +69,10 @@ def pre_response():
             ip=context.remote_address, user_agent=context.get_user_agent()
         ),
     )
-    if not check_fw_lists_res["success"] or not check_fw_lists_res["data"]["blocked"]:
+    if not check_fw_lists_res["success"]:
+        return
+    if not check_fw_lists_res["data"]["blocked"]:
+        context.sidequest_settings = check_fw_lists_res["data"].get("sidequest")
         return
 
     block_type = check_fw_lists_res["data"]["type"]

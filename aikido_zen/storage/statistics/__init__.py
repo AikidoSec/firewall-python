@@ -42,6 +42,9 @@ class Statistics:
     def increment_total_hits(self):
         self.total_hits += 1
 
+    def decrement_total_hits(self):
+        self.total_hits -= 1
+
     def on_detected_attack(self, blocked, operation):
         self.attacks_detected += 1
         if blocked:

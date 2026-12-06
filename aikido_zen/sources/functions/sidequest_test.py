@@ -1,0 +1,212 @@
+import base64
+import http.server
+import json
+import threading
+import time
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+import aikido_zen.sinks.socket  # Import to ensure patching
+import aikido_zen.sources.functions.sidequest as sidequest
+from aikido_zen.context import Context, current_context
+from aikido_zen.thread.thread_cache import get_cache
+from .sidequest import try_sidequest, inflight_requests, parse_decoy
+
+SETTINGS = {"responseTimeoutMs": 500, "maxInflightRequests": 2}
+
+
+@pytest.fixture(autouse=True)
+def run_around_tests(monkeypatch):
+    monkeypatch.setenv("AIKIDO_TOKEN", "AIK_test")
+    get_cache().reset()
+    yield
+    get_cache().reset()
+    current_context.set(None)
+
+
+def make_context(method="GET", settings=SETTINGS):
+    context = Context(
+        context_obj={
+            "remote_address": "1.2.3.4",
+            "method": method,
+            "url": "http://localhost/backups.zip",
+            "route": "/backups.zip",
+            "source": "flask",
+            "protection_forced_off": None,
+        }
+    )
+    context.sidequest_settings = settings
+    return context
+
+
+def answer(data, status_code=200):
+    return MagicMock(
+        return_value=SimpleNamespace(status_code=status_code, json=lambda: data)
+    )
+
+
+def wait_for_no_inflight_requests():
+    deadline = time.monotonic() + 2
+    while inflight_requests.count and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return inflight_requests.count
+
+
+DECOY = {
+    "kind": "decoy",
+    "status": 200,
+    "headers": {
+        "Content-Type": "application/zip",
+        "Content-Length": "999",
+        "Cache-Control": "public",
+        "Connection": "close",
+    },
+    "bodyBase64": base64.b64encode(b"PK fake").decode(),
+}
+
+
+def test_serves_a_decoy_with_its_headers_and_no_store(monkeypatch):
+    post = answer(DECOY)
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    get_cache().stats.increment_total_hits()
+
+    decoy = try_sidequest(make_context(), "/backups.zip")
+
+    assert decoy.status == 200
+    assert decoy.headers == [
+        ("Content-Type", "application/zip"),
+        ("Cache-Control", "no-store"),
+    ]
+    assert decoy.body == b"PK fake"
+    assert post.call_args.kwargs["json"] == {
+        "ipAddress": "1.2.3.4",
+        "method": "GET",
+        "path": "/backups.zip",
+    }
+    assert post.call_args.args[0].endswith("api/runtime/sidequest/response")
+    assert get_cache().stats.total_hits == 0
+    assert wait_for_no_inflight_requests() == 0
+
+
+def test_no_decoy_request_without_a_path(monkeypatch):
+    post = answer(DECOY)
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    assert try_sidequest(make_context(), None) is None
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+def test_aikido_chooses_the_methods_that_get_decoys(monkeypatch, method):
+    post = answer({"kind": "form", "continuationId": "x", "bodyFields": []})
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    assert try_sidequest(make_context(method=method), "/backups.zip") is None
+    assert post.call_args.kwargs["json"]["method"] == method
+
+
+def test_no_decoy_request_when_protection_is_forced_off(monkeypatch):
+    post = answer(DECOY)
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    monkeypatch.setattr(sidequest, "is_protection_forced_off_cached", lambda c: True)
+    assert try_sidequest(make_context(), "/backups.zip") is None
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("data, status_code", [(None, 204), ({"kind": "form"}, 200)])
+def test_miss_runs_the_app(monkeypatch, data, status_code):
+    monkeypatch.setattr(sidequest.requests, "post", answer(data, status_code))
+    get_cache().stats.increment_total_hits()
+    assert try_sidequest(make_context(), "/backups.zip") is None
+    assert get_cache().stats.total_hits == 1
+
+
+def test_late_answer_runs_the_app_and_frees_its_slot_when_it_ends(monkeypatch):
+    release = threading.Event()
+
+    def slow_post(*args, **kwargs):
+        release.wait(2)
+        return SimpleNamespace(status_code=200, json=lambda: DECOY)
+
+    monkeypatch.setattr(sidequest.requests, "post", slow_post)
+    context = make_context(settings={**SETTINGS, "responseTimeoutMs": 50})
+    try:
+        started = time.monotonic()
+        assert try_sidequest(context, "/backups.zip") is None
+        assert time.monotonic() - started < 1
+        assert inflight_requests.count == 1
+    finally:
+        release.set()
+    assert wait_for_no_inflight_requests() == 0
+
+
+def test_no_decoy_request_at_the_in_flight_limit(monkeypatch):
+    post = answer(DECOY)
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    monkeypatch.setattr(inflight_requests, "count", SETTINGS["maxInflightRequests"])
+    assert try_sidequest(make_context(), "/backups.zip") is None
+    post.assert_not_called()
+
+
+def test_decoy_request_thread_that_cannot_start_frees_its_slot(monkeypatch):
+    monkeypatch.setattr(sidequest.requests, "post", answer(DECOY))
+    monkeypatch.setattr(
+        sidequest.threading.Thread,
+        "start",
+        MagicMock(side_effect=RuntimeError("can't start new thread")),
+    )
+    assert try_sidequest(make_context(), "/backups.zip") is None
+    assert inflight_requests.count == 0
+
+
+def test_outbound_blocking_stops_the_decoy_request_and_the_app_runs(monkeypatch):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.dumps(DECOY).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("AIKIDO_ENDPOINT", f"http://127.0.0.1:{server.server_port}/")
+    try:
+        assert try_sidequest(make_context(), "/backups.zip").body == b"PK fake"
+        get_cache().config.set_block_new_outgoing_requests(True)
+        assert try_sidequest(make_context(), "/backups.zip") is None
+    finally:
+        server.shutdown()
+    assert wait_for_no_inflight_requests() == 0
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {**DECOY, "status": 199},
+        {**DECOY, "status": 600},
+        {**DECOY, "status": "200"},
+        {**DECOY, "status": 204},
+        {**DECOY, "bodyBase64": "not base64!"},
+        {**DECOY, "bodyBase64": 5},
+        {**DECOY, "headers": {"X-Bad\n": "a"}},
+        {**DECOY, "headers": {"X-Bad": "a\r\nSet-Cookie: x"}},
+        {**DECOY, "headers": {"X-Bad": 1}},
+        {**DECOY, "headers": "a"},
+        {**DECOY, "kind": "other"},
+        "decoy",
+    ],
+)
+def test_invalid_decoys_are_ignored(data):
+    assert parse_decoy(data) is None
+
+
+def test_decoy_without_headers_or_body():
+    assert parse_decoy({"kind": "decoy", "status": 204, "headers": None}) == (
+        204,
+        [("Cache-Control", "no-store")],
+        b"",
+    )
