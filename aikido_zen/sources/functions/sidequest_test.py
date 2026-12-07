@@ -70,7 +70,6 @@ DECOY = {
 def test_serves_a_decoy_with_its_headers_and_no_store(monkeypatch):
     post = answer(DECOY)
     monkeypatch.setattr(sidequest.requests, "post", post)
-    get_cache().stats.increment_total_hits()
 
     decoy = try_sidequest(make_context(), "/backups.zip")
 
@@ -86,7 +85,6 @@ def test_serves_a_decoy_with_its_headers_and_no_store(monkeypatch):
         "path": "/backups.zip",
     }
     assert post.call_args.args[0].endswith("api/runtime/sidequest/response")
-    assert get_cache().stats.total_hits == 0
     assert wait_for_no_inflight_requests() == 0
 
 
@@ -116,9 +114,7 @@ def test_no_decoy_request_when_protection_is_forced_off(monkeypatch):
 @pytest.mark.parametrize("data, status_code", [(None, 204), ({"kind": "form"}, 200)])
 def test_miss_runs_the_app(monkeypatch, data, status_code):
     monkeypatch.setattr(sidequest.requests, "post", answer(data, status_code))
-    get_cache().stats.increment_total_hits()
     assert try_sidequest(make_context(), "/backups.zip") is None
-    assert get_cache().stats.total_hits == 1
 
 
 def test_late_answer_runs_the_app_and_frees_its_slot_when_it_ends(monkeypatch):

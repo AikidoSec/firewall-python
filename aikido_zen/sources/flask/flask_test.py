@@ -4,6 +4,11 @@ from unittest.mock import patch
 import aikido_zen.sources.flask
 from aikido_zen.background_process.ipc import IPCClient
 from aikido_zen.context import current_context, get_current_context
+from aikido_zen.sources.functions.request_handler import (
+    request_handler as real_request_handler,
+)
+from aikido_zen.thread import process_worker_loader
+from aikido_zen.thread.thread_cache import get_cache
 
 sample_environ = {
     "REQUEST_METHOD": "POST",
@@ -346,6 +351,11 @@ def sidequest_app(body_app, monkeypatch):
     monkeypatch.setenv("AIKIDO_TOKEN", "AIK_test")
     monkeypatch.setattr(aikido_zen.sources.flask, "should_block", should_block)
     monkeypatch.setattr(sidequest.requests, "post", post)
+    monkeypatch.setattr(
+        aikido_zen.sources.flask.funcs, "request_handler", real_request_handler
+    )
+    monkeypatch.setattr(process_worker_loader, "load_worker", lambda: None)
+    get_cache().stats.clear()
     return body_app, lookups, answers
 
 
@@ -395,6 +405,44 @@ def test_sidequest_miss_runs_the_app(sidequest_app):
     response = Client(app).get("/", environ_overrides={"REMOTE_ADDR": "1.2.3.4"})
     assert response.data == b"app"
     assert len(lookups) == 1
+    assert get_cache().stats.total_hits == 1
+
+
+def test_sidequest_decoy_is_not_counted_when_stats_sync_during_its_request(
+    sidequest_app, monkeypatch
+):
+    from types import SimpleNamespace
+    from werkzeug.test import Client
+
+    import aikido_zen.sources.functions.sidequest as sidequest
+
+    app, _, _ = sidequest_app
+    decoy = {"kind": "decoy", "status": 200, "headers": {}, "bodyBase64": ""}
+
+    def post(url, json, headers, timeout):
+        get_cache().stats.clear()
+        return SimpleNamespace(status_code=200, json=lambda: decoy)
+
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    response = Client(app).get(
+        "/backups.zip", environ_overrides={"REMOTE_ADDR": "1.2.3.4"}
+    )
+    assert response.status_code == 200
+    assert get_cache().stats.total_hits == 0
+
+
+def test_blocked_request_is_counted_and_gets_no_decoy(sidequest_app, monkeypatch):
+    from werkzeug.test import Client
+
+    app, lookups, _ = sidequest_app
+    monkeypatch.setattr(
+        aikido_zen.sources.flask, "should_block", lambda: ("blocked", 403)
+    )
+
+    response = Client(app).get("/", environ_overrides={"REMOTE_ADDR": "1.2.3.4"})
+    assert response.status_code == 403
+    assert get_cache().stats.total_hits == 1
+    assert lookups == []
 
 
 def test_client_ip_matches_proxy_fix_with_the_same_hop_count(body_app, monkeypatch):

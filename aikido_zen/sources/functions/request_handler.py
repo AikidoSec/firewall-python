@@ -64,6 +64,8 @@ def pre_response():
     # For the timeout we notice the request during heavy loads usually takes 2ms - 2.5ms, we set timeout at 10ms.
     # That way we have a very small timeout with very little risk of not blocking ips.
     ipc = IPCClient.get()
+    if not ipc:
+        return None
     check_fw_lists_res = ipc.send_message(
         check_firewall_lists.generate(
             ip=context.remote_address, user_agent=context.get_user_agent()

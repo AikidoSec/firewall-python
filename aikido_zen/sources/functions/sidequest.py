@@ -14,7 +14,6 @@ from aikido_zen.helpers.is_protection_forced_off_cached import (
 from aikido_zen.helpers.logging import logger
 from aikido_zen.helpers.token import get_token_from_env
 from aikido_zen.helpers.urls.get_api_url import get_api_url
-from aikido_zen.thread.thread_cache import get_cache
 
 Decoy = namedtuple("Decoy", ["status", "headers", "body"])
 
@@ -63,15 +62,7 @@ def try_sidequest(context, raw_path):
         "method": context.method,
         "path": raw_path,
     }
-    decoy = parse_decoy(fetch_decoy(decoy_request, context.sidequest_settings))
-    if decoy is None:
-        return None
-
-    # Decoys don't count as app requests, but the hit was counted when the request came in.
-    cache = get_cache()
-    if cache:
-        cache.stats.decrement_total_hits()
-    return decoy
+    return parse_decoy(fetch_decoy(decoy_request, context.sidequest_settings))
 
 
 def fetch_decoy(decoy_request, settings):

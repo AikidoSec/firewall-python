@@ -45,23 +45,6 @@ def test_increment_total_hits():
     assert stats.total_hits == 1
 
 
-def test_hit_taken_back_after_a_sync_is_kept_for_the_next_sync():
-    stats = Statistics()
-    stats.increment_total_hits()
-    assert stats.get_record()["requests"]["total"] == 1
-    stats.clear()
-
-    stats.decrement_total_hits()
-    assert stats.get_record()["requests"]["total"] == 0
-    stats.clear()
-
-    stats.increment_total_hits()
-    stats.increment_total_hits()
-    assert stats.get_record()["requests"]["total"] == 1
-    stats.clear()
-    assert stats.total_hits == 0
-
-
 def test_on_detected_attack(stats):
     stats.on_detected_attack(blocked=True, operation="test_op")
     assert stats.attacks_detected == 1
