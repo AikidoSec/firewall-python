@@ -6,7 +6,6 @@ def normalize_hostname(hostname):
     result = hostname.lower().rstrip(".")
 
     try:
-        # Decode Punycode if the hostname starts with xn--
         if result.startswith("xn--"):
             result = result.encode("ascii").decode("idna")
         return result
