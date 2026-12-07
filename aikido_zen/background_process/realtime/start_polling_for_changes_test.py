@@ -1,7 +1,10 @@
+import threading
+import time
+
 import pytest
 from unittest.mock import MagicMock, patch
 from aikido_zen.helpers.token import Token
-from .start_polling_for_changes import start_polling_for_changes, poll_for_changes
+from .start_polling_for_changes import start_polling_for_changes, poll_for_sidequest
 
 
 @pytest.fixture
@@ -121,4 +124,40 @@ def test_api_error_handling(event_scheduler, caplog):
             "Failed to check for config updates due to error : Request timed out"
             in caplog.text
         )
-        assert connection_manager.update_sidequest.call_count == 2
+
+
+def test_sidequest_poll_does_not_wait_for_the_regular_config_fetch(event_scheduler):
+    release = threading.Event()
+    connection_manager = MagicMock(
+        token=Token("123"), conf=MagicMock(last_updated_at=0), serverless=None
+    )
+
+    with patch(
+        "aikido_zen.background_process.realtime.get_config_last_updated_at",
+        side_effect=lambda token: release.wait(5) and 0,
+    ):
+        regular_poll = threading.Thread(
+            target=start_polling_for_changes, args=(connection_manager, event_scheduler)
+        )
+        regular_poll.start()
+        try:
+            deadline = time.monotonic() + 2
+            while not connection_manager.update_sidequest.called:
+                assert time.monotonic() < deadline, "Sidequest waited for the config"
+                time.sleep(0.01)
+        finally:
+            release.set()
+            regular_poll.join(5)
+
+
+def test_sidequest_poll_repeats_every_minute():
+    connection_manager = MagicMock()
+    with patch(
+        "aikido_zen.background_process.realtime.start_polling_for_changes.time"
+    ) as mocked_time:
+        mocked_time.sleep.side_effect = [None, StopIteration]
+        with pytest.raises(StopIteration):
+            poll_for_sidequest(connection_manager)
+
+    assert connection_manager.update_sidequest.call_count == 2
+    mocked_time.sleep.assert_called_with(60)
