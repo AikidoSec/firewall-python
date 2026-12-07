@@ -13,7 +13,7 @@ class Token:
             raise ValueError("Token should be an instance of string")
         if len(token) == 0:
             raise ValueError("Token cannot be an empty string")
-        self.token = token.strip()
+        self.token = token
 
     def __str__(self):
         return self.token
@@ -23,8 +23,8 @@ def get_token_from_env():
     """
     Fetches the token from the env variable "AIKIDO_TOKEN"
     """
-    aikido_token_env = os.getenv("AIKIDO_TOKEN")
-    if aikido_token_env is not None:
+    aikido_token_env = os.getenv("AIKIDO_TOKEN", "").strip()
+    if aikido_token_env:
         return Token(aikido_token_env)
     return None
 
