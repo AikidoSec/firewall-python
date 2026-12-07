@@ -25,6 +25,11 @@ def test_token_instance():
     assert isinstance(token, Token)
 
 
+def test_token_strips_whitespace():
+    token = Token(" AIK_RUNTIME_123_456_EU_random\n")
+    assert str(token) == "AIK_RUNTIME_123_456_EU_random"
+
+
 # Test extract_region_from_token :
 def test_extract_region_from_token_empty():
     assert extract_region_from_token("") == "EU"
