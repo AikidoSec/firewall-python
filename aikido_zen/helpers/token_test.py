@@ -40,6 +40,12 @@ def test_get_token_from_env_blank(monkeypatch):
     assert get_token_from_env() is None
 
 
+def test_get_token_from_env_line_break_inside(monkeypatch, caplog):
+    monkeypatch.setenv("AIKIDO_TOKEN", "AIK_RUNTIME_123_456_EU_random\nDB_PASSWORD=x")
+    assert get_token_from_env() is None
+    assert "random" not in caplog.text
+
+
 # Test extract_region_from_token :
 def test_extract_region_from_token_empty():
     assert extract_region_from_token("") == "EU"
