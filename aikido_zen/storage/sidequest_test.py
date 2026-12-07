@@ -22,10 +22,12 @@ def config(**overrides):
 def test_config_is_applied_with_capped_limits():
     sidequest = Sidequest()
     sidequest.apply_config(config(responseTimeoutMs=5000, maxInflightRequests=50))
-    assert sidequest.settings == {"responseTimeoutMs": 1000, "maxInflightRequests": 50}
-    assert sidequest.is_sidequest_ip("1.2.3.4")
-    assert not sidequest.is_sidequest_ip("5.6.7.8")
-    assert not sidequest.is_sidequest_ip(None)
+    assert sidequest.settings_for_ip("1.2.3.4") == {
+        "responseTimeoutMs": 1000,
+        "maxInflightRequests": 50,
+    }
+    assert not sidequest.settings_for_ip("5.6.7.8")
+    assert not sidequest.settings_for_ip(None)
 
 
 @pytest.mark.parametrize(
@@ -35,7 +37,7 @@ def test_config_is_applied_with_capped_limits():
 def test_ips_match_in_any_notation(ip):
     sidequest = Sidequest()
     sidequest.apply_config(config(sidequestIPs=["::ffff:1.2.3.4", "2001:0db8::0001"]))
-    assert sidequest.is_sidequest_ip(ip)
+    assert sidequest.settings_for_ip(ip)
 
 
 def test_ipv4_addresses_are_matched_without_parsing(monkeypatch):
@@ -44,18 +46,18 @@ def test_ipv4_addresses_are_matched_without_parsing(monkeypatch):
     monkeypatch.setattr(
         sidequest_module.socket, "inet_pton", MagicMock(side_effect=AssertionError)
     )
-    assert sidequest.is_sidequest_ip("1.2.3.4")
-    assert not sidequest.is_sidequest_ip("5.6.7.8")
+    assert sidequest.settings_for_ip("1.2.3.4")
+    assert not sidequest.settings_for_ip("5.6.7.8")
 
 
 def test_no_sidequest_ips_before_the_first_config():
-    assert not Sidequest().is_sidequest_ip("1.2.3.4")
+    assert not Sidequest().settings_for_ip("1.2.3.4")
 
 
 def test_disabled_config_has_no_sidequest_ips():
     sidequest = Sidequest()
     sidequest.apply_config(config(enabled=False))
-    assert not sidequest.is_sidequest_ip("1.2.3.4")
+    assert not sidequest.settings_for_ip("1.2.3.4")
 
 
 @pytest.mark.parametrize(
@@ -77,7 +79,7 @@ def test_invalid_config_keeps_the_last_valid_one(overrides):
     sidequest = Sidequest()
     sidequest.apply_config(config())
     sidequest.apply_config({**config(updatedAt=2000, enabled=False), **overrides})
-    assert sidequest.is_sidequest_ip("1.2.3.4")
+    assert sidequest.settings_for_ip("1.2.3.4")
 
 
 def test_older_config_is_ignored():
@@ -85,7 +87,7 @@ def test_older_config_is_ignored():
     sidequest.apply_config(config(updatedAt=2000))
     sidequest.apply_config(config(updatedAt=2000, enabled=False))
     sidequest.apply_config(config(updatedAt=1500, enabled=False))
-    assert sidequest.is_sidequest_ip("1.2.3.4")
+    assert sidequest.settings_for_ip("1.2.3.4")
 
 
 def test_ip_changes_add_and_remove_ips():
@@ -94,12 +96,15 @@ def test_ip_changes_add_and_remove_ips():
     sidequest.apply_ip_changes(
         {"added": ["5.6.7.8"], "removed": ["::ffff:1.2.3.4"], "updatedAt": 2000}
     )
-    assert sidequest.is_sidequest_ip("5.6.7.8")
-    assert not sidequest.is_sidequest_ip("1.2.3.4")
+    assert sidequest.settings_for_ip("5.6.7.8") == {
+        "responseTimeoutMs": 500,
+        "maxInflightRequests": 10,
+    }
+    assert not sidequest.settings_for_ip("1.2.3.4")
 
     sidequest.apply_config(config(updatedAt=1500))
-    assert sidequest.is_sidequest_ip("5.6.7.8")
-    assert not sidequest.is_sidequest_ip("1.2.3.4")
+    assert sidequest.settings_for_ip("5.6.7.8")
+    assert not sidequest.settings_for_ip("1.2.3.4")
 
 
 @pytest.mark.parametrize(
@@ -116,14 +121,14 @@ def test_invalid_or_older_ip_changes_are_ignored(change):
     sidequest = Sidequest()
     sidequest.apply_config(config())
     sidequest.apply_ip_changes(change)
-    assert not sidequest.is_sidequest_ip("5.6.7.8")
+    assert not sidequest.settings_for_ip("5.6.7.8")
 
 
 def test_ip_changes_before_the_first_config_are_ignored():
     sidequest = Sidequest()
     sidequest.apply_ip_changes({"added": ["5.6.7.8"], "removed": [], "updatedAt": 1})
     sidequest.apply_config(config())
-    assert not sidequest.is_sidequest_ip("5.6.7.8")
+    assert not sidequest.settings_for_ip("5.6.7.8")
 
 
 def test_updates_from_the_poll_and_the_stream_apply_one_at_a_time():
@@ -134,6 +139,6 @@ def test_updates_from_the_poll_and_the_stream_apply_one_at_a_time():
     with sidequest.lock:
         thread.start()
         thread.join(0.1)
-        assert not sidequest.is_sidequest_ip("5.6.7.8")
+        assert not sidequest.settings_for_ip("5.6.7.8")
     thread.join(1)
-    assert sidequest.is_sidequest_ip("5.6.7.8")
+    assert sidequest.settings_for_ip("5.6.7.8")

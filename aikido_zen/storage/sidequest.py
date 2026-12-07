@@ -2,6 +2,7 @@
 
 import socket
 import threading
+from collections import namedtuple
 
 from aikido_zen.helpers.logging import logger
 
@@ -9,15 +10,15 @@ from aikido_zen.helpers.logging import logger
 MAX_RESPONSE_TIMEOUT_MS = 1000
 IPV4_MAPPED_PREFIX = bytes(10) + b"\xff\xff"
 
+Snapshot = namedtuple("Snapshot", ["updated_at", "enabled", "ips", "settings"])
+NO_CONFIG = Snapshot(updated_at=0, enabled=False, ips=frozenset(), settings=None)
+
 
 class Sidequest:
     """Which client IPs get decoys, and the limits for looking a decoy up"""
 
     def __init__(self):
-        self.enabled = False
-        self.ips = set()
-        self.settings = None
-        self.last_applied_update_at = 0
+        self.snapshot = NO_CONFIG
         # The poll and the realtime stream apply updates from different threads.
         self.lock = threading.Lock()
 
@@ -29,20 +30,19 @@ class Sidequest:
         if ips is None:
             logger.debug("Ignoring invalid Sidequest config")
             return
+        settings = {
+            "responseTimeoutMs": min(
+                config["responseTimeoutMs"], MAX_RESPONSE_TIMEOUT_MS
+            ),
+            "maxInflightRequests": config["maxInflightRequests"],
+        }
 
         with self.lock:
-            if config["updatedAt"] <= self.last_applied_update_at:
+            if config["updatedAt"] <= self.snapshot.updated_at:
                 return
-            self.last_applied_update_at = config["updatedAt"]
-            self.settings = {
-                "responseTimeoutMs": min(
-                    config["responseTimeoutMs"], MAX_RESPONSE_TIMEOUT_MS
-                ),
-                "maxInflightRequests": config["maxInflightRequests"],
-            }
-            self.ips = ips
-            # Last, so that the IPC thread never sees an enabled list without its settings.
-            self.enabled = config["enabled"]
+            self.snapshot = Snapshot(
+                config["updatedAt"], config["enabled"], ips, settings
+            )
 
     def apply_ip_changes(self, change):
         if not isinstance(change, dict) or not is_positive_int(change.get("updatedAt")):
@@ -53,21 +53,23 @@ class Sidequest:
             return
 
         with self.lock:
+            snapshot = self.snapshot
             # A change only applies on top of a config, so it can't enable IPs before one arrived.
-            if self.last_applied_update_at == 0:
+            if snapshot is NO_CONFIG or change["updatedAt"] <= snapshot.updated_at:
                 return
-            if change["updatedAt"] <= self.last_applied_update_at:
-                return
-            self.ips = (self.ips - removed) | added
-            self.last_applied_update_at = change["updatedAt"]
+            self.snapshot = snapshot._replace(
+                updated_at=change["updatedAt"], ips=(snapshot.ips - removed) | added
+            )
 
-    def is_sidequest_ip(self, ip):
-        if not self.enabled or not self.ips:
-            return False
+    def settings_for_ip(self, ip):
+        # Read the snapshot once, so that the IPs and settings come from the same update.
+        snapshot = self.snapshot
+        if not snapshot.enabled or not snapshot.ips:
+            return None
         # This runs for every request, on the IPC thread that all workers share. Request IPv4
         # addresses already have the listed notation, so only IPv6 needs normalizing.
         key = ip if isinstance(ip, str) and ":" not in ip else normalize_ip(ip)
-        return key in self.ips
+        return snapshot.settings if key in snapshot.ips else None
 
 
 def is_valid_config(config):

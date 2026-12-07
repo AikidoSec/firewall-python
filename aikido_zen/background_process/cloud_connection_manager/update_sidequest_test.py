@@ -36,8 +36,7 @@ def connection_manager():
 def test_update_sidequest_applies_the_config(connection_manager):
     connection_manager.api.responses.append(CONFIG)
     update_sidequest(connection_manager)
-    assert connection_manager.sidequest.is_sidequest_ip("1.2.3.4")
-    assert connection_manager.sidequest.settings == {
+    assert connection_manager.sidequest.settings_for_ip("1.2.3.4") == {
         "responseTimeoutMs": 500,
         "maxInflightRequests": 10,
     }
@@ -55,4 +54,4 @@ def test_update_sidequest_keeps_the_last_config_on_errors(connection_manager, re
     connection_manager.api.responses.extend([CONFIG, response])
     update_sidequest(connection_manager)
     update_sidequest(connection_manager)
-    assert connection_manager.sidequest.is_sidequest_ip("1.2.3.4")
+    assert connection_manager.sidequest.settings_for_ip("1.2.3.4")
