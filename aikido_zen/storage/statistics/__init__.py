@@ -25,7 +25,8 @@ class Statistics:
         self.user_agents_breakdown = {}
 
     def clear(self):
-        self.total_hits = 0
+        # Keep the -1 of a decoy whose hit was already synced, so that totals stay exact.
+        self.total_hits = min(self.total_hits, 0)
 
         self.attacks_detected = 0
         self.attacks_blocked = 0
@@ -71,7 +72,7 @@ class Statistics:
             "startedAt": self.started_at,
             "endedAt": current_time,
             "requests": {
-                "total": self.total_hits,
+                "total": max(self.total_hits, 0),
                 "rateLimited": self.rate_limited_hits,
                 "aborted": 0,  # statistic currently not in use
                 "attacksDetected": {
