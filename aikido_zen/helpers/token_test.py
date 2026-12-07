@@ -1,5 +1,9 @@
 import pytest
-from aikido_zen.helpers.token import Token, extract_region_from_token
+from aikido_zen.helpers.token import (
+    Token,
+    extract_region_from_token,
+    get_token_from_env,
+)
 
 
 # Test Token Class :
@@ -25,9 +29,15 @@ def test_token_instance():
     assert isinstance(token, Token)
 
 
-def test_token_strips_whitespace():
-    token = Token(" AIK_RUNTIME_123_456_EU_random\n")
-    assert str(token) == "AIK_RUNTIME_123_456_EU_random"
+# Test get_token_from_env :
+def test_get_token_from_env_strips_whitespace(monkeypatch):
+    monkeypatch.setenv("AIKIDO_TOKEN", " AIK_RUNTIME_123_456_EU_random\n")
+    assert str(get_token_from_env()) == "AIK_RUNTIME_123_456_EU_random"
+
+
+def test_get_token_from_env_blank(monkeypatch):
+    monkeypatch.setenv("AIKIDO_TOKEN", " \n")
+    assert get_token_from_env() is None
 
 
 # Test extract_region_from_token :
