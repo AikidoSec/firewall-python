@@ -13,7 +13,7 @@ class Token:
             raise ValueError("Token should be an instance of string")
         if len(token) == 0:
             raise ValueError("Token cannot be an empty string")
-        self.token = token
+        self.token = token.strip()
 
     def __str__(self):
         return self.token
