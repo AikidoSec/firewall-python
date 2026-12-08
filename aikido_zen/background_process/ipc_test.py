@@ -234,13 +234,13 @@ def test_completed_blocked_reply_is_kept_after_deadline(monkeypatch):
     verdict = {"blocked": True, "type": "bot-blocking"}
 
     def receive():
-        clock.return_value = 0.02
+        clock.return_value = 0.03
         return json.dumps(verdict).encode()
 
     @contextmanager
     def completed_connection(address, deadline):
         assert address == "fixture"
-        assert deadline == 0.01
+        assert deadline == 0.02
         yield SimpleNamespace(send_bytes=Mock(), recv_bytes=receive)
 
     monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=clock))
