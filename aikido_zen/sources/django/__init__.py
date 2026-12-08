@@ -51,27 +51,33 @@ async def _get_response_async_after(func, instance, args, kwargs, return_value):
 _in_get_response = ContextVar("aikido_zen_django_in_get_response", default=False)
 
 
-def _keep_outer_context(func, instance, args, kwargs):
+def _capture_outer_context():
     # A view can run another request through a handler. The outer request needs its context back.
     outer = current_context.get() if _in_get_response.get() else None
     token = _in_get_response.set(True)
+    return outer, token
+
+
+def _restore_outer_context(outer, token):
+    _in_get_response.reset(token)
+    if outer is not None:
+        current_context.set(outer)
+
+
+def _keep_outer_context(func, instance, args, kwargs):
+    outer, token = _capture_outer_context()
     try:
         return func(*args, **kwargs)
     finally:
-        _in_get_response.reset(token)
-        if outer is not None:
-            current_context.set(outer)
+        _restore_outer_context(outer, token)
 
 
 async def _keep_outer_context_async(func, instance, args, kwargs):
-    outer = current_context.get() if _in_get_response.get() else None
-    token = _in_get_response.set(True)
+    outer, token = _capture_outer_context()
     try:
         return await func(*args, **kwargs)
     finally:
-        _in_get_response.reset(token)
-        if outer is not None:
-            current_context.set(outer)
+        _restore_outer_context(outer, token)
 
 
 def _end_request_context(sender, **kwargs):
