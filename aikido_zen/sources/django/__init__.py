@@ -1,5 +1,7 @@
 """`Django` source module"""
 
+from contextvars import ContextVar
+
 from aikido_zen.context import current_context
 from ..functions.request_handler import request_handler
 from .run_init_stage import run_init_stage
@@ -46,9 +48,36 @@ async def _get_response_async_after(func, instance, args, kwargs, return_value):
         request_handler(stage="post_response", status_code=return_value.status_code)
 
 
+_in_get_response = ContextVar("aikido_zen_django_in_get_response", default=False)
+
+
+def _keep_outer_context(func, instance, args, kwargs):
+    # A view can run another request through a handler. The outer request needs its context back.
+    outer = current_context.get() if _in_get_response.get() else None
+    token = _in_get_response.set(True)
+    try:
+        return func(*args, **kwargs)
+    finally:
+        _in_get_response.reset(token)
+        if outer is not None:
+            current_context.set(outer)
+
+
+async def _keep_outer_context_async(func, instance, args, kwargs):
+    outer = current_context.get() if _in_get_response.get() else None
+    token = _in_get_response.set(True)
+    try:
+        return await func(*args, **kwargs)
+    finally:
+        _in_get_response.reset(token)
+        if outer is not None:
+            current_context.set(outer)
+
+
 def _end_request_context(sender, **kwargs):
-    # Only the handlers set the sender. Closing another response in a view must not end the request.
-    if sender is not None:
+    # Only the handlers set the sender. A response closed inside a view, by hand or from a
+    # nested request, must not end the request that is still running.
+    if sender is not None and not _in_get_response.get():
         current_context.set(None)
 
 
@@ -65,6 +94,8 @@ def patch(m):
     patch_function(m, "BaseHandler._get_response", _get_response_after)
     patch_function(m, "BaseHandler._get_response_async", _get_response_async_before)
     patch_function(m, "BaseHandler._get_response_async", _get_response_async_after)
+    patch_function(m, "BaseHandler._get_response", _keep_outer_context)
+    patch_function(m, "BaseHandler._get_response_async", _keep_outer_context_async)
 
     from django.core.signals import request_finished
 

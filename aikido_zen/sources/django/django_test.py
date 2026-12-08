@@ -1,3 +1,5 @@
+import asyncio
+import json
 from wsgiref.util import setup_testing_defaults
 
 import pytest
@@ -7,7 +9,9 @@ pytest.importorskip(
 )
 
 import django
+from asgiref.testing import ApplicationCommunicator
 from django.conf import settings
+from django.core.handlers.asgi import ASGIHandler
 from django.core.handlers.wsgi import WSGIHandler
 from django.core.signals import request_finished
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
@@ -19,6 +23,35 @@ from aikido_zen.context import current_context, get_current_context
 if not settings.configured:
     settings.configure(ALLOWED_HOSTS=["testserver"], SECRET_KEY="test")
     django.setup()
+
+
+def scope_for(route):
+    return {
+        "type": "http",
+        "method": "GET",
+        "path": route,
+        "root_path": "",
+        "query_string": b"",
+        "headers": [],
+        "client": ("1.1.1.1", 1),
+        "server": ("testserver", 80),
+        "scheme": "http",
+        "http_version": "1.1",
+    }
+
+
+async def run_inner_request(route):
+    messages = [{"type": "http.request", "body": b"", "more_body": False}]
+
+    async def receive():
+        if messages:
+            return messages.pop()
+        await asyncio.Event().wait()
+
+    async def send(message):
+        pass
+
+    await ASGIHandler()(scope_for(route), receive, send)
 
 
 def ok(request):
@@ -42,7 +75,29 @@ def closes_another_response_view(request):
     return JsonResponse({"route": get_current_context().route})
 
 
+def nested_request_view(request):
+    inner = serve("/free")
+    after_inner_returned = get_current_context().route
+    inner.close()
+    return JsonResponse(
+        {
+            "after_inner_returned": after_inner_returned,
+            "after_inner_closed": get_current_context().route,
+        }
+    )
+
+
+async def nested_view(request):
+    before = get_current_context().route
+    await run_inner_request("/free")
+    return JsonResponse(
+        {"before": before, "after_inner_request": get_current_context().route}
+    )
+
+
 urlpatterns = [
+    path("nested-async", nested_view),
+    path("nested", nested_request_view),
     path("free", ok),
     path("stream", stream_view),
     path("raises", raises_view),
@@ -94,3 +149,30 @@ def test_closing_another_response_in_a_view_keeps_the_context():
     response = serve("/closes-another-response")
     assert b"/closes-another-response" in b"".join(response)
     assert get_current_context().route == "/closes-another-response"
+
+
+def test_nested_request_gives_the_outer_request_its_context_back():
+    response = serve("/nested")
+    body = json.loads(b"".join(response))
+    assert body == {
+        "after_inner_returned": "/nested",
+        "after_inner_closed": "/nested",
+    }
+    assert get_current_context().route == "/nested"
+    response.close()
+    assert get_current_context() is None
+
+
+@pytest.mark.asyncio
+async def test_inner_asgi_request_gives_the_outer_request_its_context_back():
+    communicator = ApplicationCommunicator(ASGIHandler(), scope_for("/nested-async"))
+    await communicator.send_input(
+        {"type": "http.request", "body": b"", "more_body": False}
+    )
+    start = await communicator.receive_output(5)
+    body = await communicator.receive_output(5)
+    assert start["status"] == 200
+    assert json.loads(body["body"]) == {
+        "before": "/nested-async",
+        "after_inner_request": "/nested-async",
+    }
