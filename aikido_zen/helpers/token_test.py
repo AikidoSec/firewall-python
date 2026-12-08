@@ -40,10 +40,18 @@ def test_get_token_from_env_blank(monkeypatch):
     assert get_token_from_env() is None
 
 
-def test_get_token_from_env_line_break_inside(monkeypatch, caplog):
-    monkeypatch.setenv("AIKIDO_TOKEN", "AIK_RUNTIME_123_456_EU_random\nDB_PASSWORD=x")
+@pytest.mark.parametrize(
+    "token",
+    [
+        "AIK_RUNTIME_123_456_EU_random\nDB_PASSWORD=x",
+        "AIK_RUNTIME_123_456_EU_ran dom",
+        "AIK_RUNTIME_123_456_EU_ran\u00e9dom",
+    ],
+)
+def test_get_token_from_env_invalid_character(monkeypatch, caplog, token):
+    monkeypatch.setenv("AIKIDO_TOKEN", token)
     assert get_token_from_env() is None
-    assert "random" not in caplog.text
+    assert "AIK_RUNTIME_123" not in caplog.text
 
 
 # Test extract_region_from_token :
