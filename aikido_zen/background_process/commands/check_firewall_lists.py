@@ -3,7 +3,7 @@ from aikido_zen.helpers.ipc.command_types import Payload
 IDENTIFIER = "CHECK_FIREWALL_LISTS"
 
 
-def generate(ip, user_agent, timeout_in_sec=0.01) -> Payload:
+def generate(ip, user_agent, timeout_in_sec=0.02) -> Payload:
     return Payload(IDENTIFIER, {"ip": ip, "user-agent": user_agent}, timeout_in_sec)
 
 

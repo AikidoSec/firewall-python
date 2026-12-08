@@ -37,7 +37,7 @@ class AikidoBackgroundProcess:
         # Spawn re-imports this module and would otherwise create another session id.
         set_agent_session_id(session_id)
         try:
-            listener = con.Listener(address, authkey=None)
+            listener = con.Listener(address, backlog=8, authkey=None)
         except OSError:
             logger.debug("not listening, another thread is already listening.")
             sys.exit(0)
