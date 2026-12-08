@@ -28,9 +28,11 @@ def get_token_from_env():
     aikido_token_env = os.getenv("AIKIDO_TOKEN", "").strip()
     if not aikido_token_env:
         return None
-    # Tokens are visible ASCII; a line break inside one would make http.client log it.
-    if not re.fullmatch(r"[!-~]+", aikido_token_env):
-        logger.warning("AIKIDO_TOKEN contains an invalid character, ignoring it.")
+    if not re.fullmatch(r"[A-Za-z0-9_]+", aikido_token_env):
+        logger.warning(
+            "You supplied an invalid AIKIDO_TOKEN, so Zen will not report to Aikido. "
+            "Please check that it matches the token in your Zen app settings (AIK_RUNTIME_...)."
+        )
         return None
     return Token(aikido_token_env)
 

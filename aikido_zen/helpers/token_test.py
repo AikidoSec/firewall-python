@@ -46,6 +46,7 @@ def test_get_token_from_env_blank(monkeypatch):
         "AIK_RUNTIME_123_456_EU_random\nDB_PASSWORD=x",
         "AIK_RUNTIME_123_456_EU_ran dom",
         "AIK_RUNTIME_123_456_EU_ran\u00e9dom",
+        '"AIK_RUNTIME_123_456_EU_random"',
     ],
 )
 def test_get_token_from_env_invalid_character(monkeypatch, caplog, token):
