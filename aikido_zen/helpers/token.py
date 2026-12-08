@@ -3,6 +3,7 @@ Helper module for token
 """
 
 import os
+import re
 from aikido_zen.helpers.logging import logger
 
 
@@ -25,13 +26,13 @@ def get_token_from_env():
     Fetches the token from the env variable "AIKIDO_TOKEN"
     """
     aikido_token_env = os.getenv("AIKIDO_TOKEN", "").strip()
-    # With a line break, http.client puts the token in an error that gets logged.
-    if "\n" in aikido_token_env or "\r" in aikido_token_env:
-        logger.error("AIKIDO_TOKEN contains a line break, ignoring it.")
+    if not aikido_token_env:
         return None
-    if aikido_token_env:
-        return Token(aikido_token_env)
-    return None
+    # Tokens are visible ASCII; a line break inside one would make http.client log it.
+    if not re.fullmatch(r"[!-~]+", aikido_token_env):
+        logger.warning("AIKIDO_TOKEN contains an invalid character, ignoring it.")
+        return None
+    return Token(aikido_token_env)
 
 
 def extract_region_from_token(token):
