@@ -28,7 +28,7 @@ def get_token_from_env():
     aikido_token_env = os.getenv("AIKIDO_TOKEN", "").strip()
     if not aikido_token_env:
         return None
-    if not re.fullmatch(r"[A-Za-z0-9_]+", aikido_token_env):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", aikido_token_env):
         logger.warning(
             "You supplied an invalid AIKIDO_TOKEN, so Zen will not report to Aikido. "
             "Please check that it matches the token in your Zen app settings (AIK_RUNTIME_...)."

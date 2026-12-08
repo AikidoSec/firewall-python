@@ -40,6 +40,11 @@ def test_get_token_from_env_blank(monkeypatch):
     assert get_token_from_env() is None
 
 
+def test_get_token_from_env_accepts_dashes(monkeypatch):
+    monkeypatch.setenv("AIKIDO_TOKEN", "AIK_RUNTIME_1_control-test-install-aikido")
+    assert str(get_token_from_env()) == "AIK_RUNTIME_1_control-test-install-aikido"
+
+
 @pytest.mark.parametrize(
     "token",
     [
