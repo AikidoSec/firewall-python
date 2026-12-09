@@ -352,3 +352,22 @@ def test_rate_limit_checks_the_ip_an_earlier_middleware_set(monkeypatch):
     ):
         assert Client().get("/free", HTTP_X_REAL_IP="10.1.1.1").status_code == 200
     assert [decision["remote_address"] for decision in decisions] == ["10.1.1.1"]
+
+
+@pytest.mark.parametrize("block, status", [(True, 429), (False, 200)])
+def test_request_is_counted_once_when_the_aikido_middleware_blocks_it_or_not(
+    block, status, monkeypatch
+):
+    endpoint = {"method": "GET", "route": "/free", "rateLimiting": {"enabled": True}}
+    monkeypatch.setattr(get_cache().config, "endpoints", [endpoint])
+
+    class LocalIPC:
+        def send_message(self, message):
+            if message.identifier == "SHOULD_RATELIMIT":
+                return {"success": True, "data": {"block": block, "trigger": "ip"}}
+            return {"success": False}
+
+    monkeypatch.setattr(IPCClient, "get", staticmethod(LocalIPC))
+    with override_settings(MIDDLEWARE=["aikido_zen.middleware.AikidoDjangoMiddleware"]):
+        assert Client().get("/free").status_code == status
+    assert get_cache().stats.total_hits == 1
