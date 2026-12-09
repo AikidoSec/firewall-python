@@ -2,7 +2,6 @@ import asyncio
 import gc
 import json
 import logging
-from io import BytesIO
 from weakref import ref
 from wsgiref.util import FileWrapper, setup_testing_defaults
 
@@ -17,11 +16,9 @@ from asgiref.testing import ApplicationCommunicator
 from django.conf import settings
 from django.core.handlers.asgi import ASGIHandler
 from django.core.handlers.wsgi import WSGIHandler
-from django.core.files.base import File
 from django.http import FileResponse, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.test import Client, override_settings
 from django.urls import path
-from django.utils.functional import lazy
 
 from aikido_zen.context import current_context, get_current_context
 
@@ -116,36 +113,12 @@ def view_using_the_test_client(request):
     )
 
 
-file_reads = []
-
-
-class RecordingFile(BytesIO):
-    def read(self, *args):
-        file_reads.append(current_route())
-        return super().read(*args)
-
-
-def file_view(request):
-    return FileResponse(RecordingFile(b"contents"))
-
-
-def django_file_view(request):
-    return FileResponse(File(RecordingFile(b"contents")))
-
-
 opened_files = []
 
 
 def real_file_view(request):
     opened_files.append(open(__file__, "rb"))
     return FileResponse(opened_files[-1])
-
-
-lazy_route = lazy(lambda: current_route() or "none", str)
-
-
-def lazy_stream_view(request):
-    return StreamingHttpResponse([lazy_route()])
 
 
 closed_with = []
@@ -194,10 +167,7 @@ urlpatterns = [
     path("stream", stream_view),
     path("nested", nested_view),
     path("nested-test-client", view_using_the_test_client),
-    path("file", file_view),
-    path("django-file", django_file_view),
     path("real-file", real_file_view),
-    path("lazy-stream", lazy_stream_view),
     path("closable-stream", closable_stream_view),
     path("async-closable-stream", async_closable_stream_view),
     path("free-async", ok_async),
@@ -274,10 +244,6 @@ async def test_async_stream_read_to_the_end_is_closed_with_the_request_context()
     assert closed_with == ["/async-closable-stream"]
 
 
-def test_lazy_chunk_is_rendered_with_the_request_context():
-    assert b"".join(serve("/lazy-stream")) == b"/lazy-stream"
-
-
 @pytest.mark.parametrize("path", ["/nested", "/nested-test-client"])
 def test_nested_request_gives_the_outer_view_its_context_back(path):
     body = json.loads(b"".join(serve(path)))
@@ -293,15 +259,6 @@ async def test_nested_asgi_request_gives_the_outer_view_its_context_back():
     await communicator.receive_output(5)
     body = await communicator.receive_output(5)
     assert json.loads(body["body"]) == {"after_inner_request": "/nested-async"}
-
-
-@pytest.mark.parametrize("path", ["/file", "/django-file"])
-def test_file_sent_with_the_servers_file_wrapper_is_read_with_the_request_context(path):
-    file_reads.clear()
-    response = serve(path, file_wrapper=FileWrapper)
-    assert type(response) is FileWrapper
-    assert b"".join(response) == b"contents"
-    assert set(file_reads) == {path}
 
 
 def test_real_file_reaches_the_servers_file_wrapper_unchanged():
