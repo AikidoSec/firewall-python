@@ -55,23 +55,25 @@ class Context:
         self.headers: Headers = Headers()
         self.cookies = {}
         self.query = {}
-        self.protection_forced_off = None
+        self.set_request(req)
 
-        # Parse WSGI/ASGI/... request :
+        self.executed_middleware = False
+        self.tracked_events = 0
+        self.tracked_events_limit_warning_logged = False
+
+    def set_request(self, req):
+        self.parsed_userinput.clear()
+        self.protection_forced_off = None
         self.method = self.remote_address = self.url = None
-        if source in WSGI_SOURCES:
+        if self.source in WSGI_SOURCES:
             set_wsgi_attributes_on_context(self, req)
-        elif source in ASGI_SOURCES:
+        elif self.source in ASGI_SOURCES:
             set_asgi_attributes_on_context(self, req)
 
         # Define variables using parsed request :
         self.route = build_route_from_url(self.url)
         self.route_params = extract_route_params(self.url)
         self.subdomains = get_subdomains_from_url(self.url)
-
-        self.executed_middleware = False
-        self.tracked_events = 0
-        self.tracked_events_limit_warning_logged = False
 
     def __reduce__(self):
         return (

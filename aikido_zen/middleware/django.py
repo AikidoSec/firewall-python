@@ -1,6 +1,9 @@
 """Exports AikidoDjangoMiddleware"""
 
+from aikido_zen.context import current_context
+from aikido_zen.context.django import django_request_context
 from aikido_zen.helpers.logging import logger
+from aikido_zen.sources.functions.request_handler import request_handler
 from .should_block_request import should_block_request
 
 
@@ -19,10 +22,15 @@ class AikidoDjangoMiddleware:
             )
 
     def __call__(self, request):
+        context = current_context.get()
+        if context and context.source in ("django", "django_async"):
+            current_context.set(django_request_context(request, context))
         result = should_block_request()
         if result["block"] is not True or self.HttpResponse is None:
             return self.get_response(request)
 
+        # A short-circuited request never reaches Django's view hook to count the hit.
+        request_handler(stage="init")
         if result["type"] == "ratelimited":
             message = "You are rate limited by Zen."
             if result["trigger"] == "ip" and result["ip"]:
