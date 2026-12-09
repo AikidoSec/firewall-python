@@ -122,6 +122,29 @@ def test_replace_hashes():
     assert build_route_from_url(f"/files/{generate_hash('sha512')}") == "/files/:hash"
 
 
+def test_replace_hashes_joined_by_a_dash():
+    assert (
+        build_route_from_url("/reset/MQ/c4h8ty-4f2d8a7b3e9c1f0a2b3c4d5e6f7a8b9c/")
+        == "/reset/MQ/:hash"
+    )
+    assert (
+        build_route_from_url(f"/posts/{generate_hash('md5')}-my-title")
+        == "/posts/:hash"
+    )
+
+
+def test_ignore_dashed_segments_without_a_hash():
+    almost_a_hash = generate_hash("md5")[:31]
+    assert (
+        build_route_from_url(f"/files/report-{almost_a_hash}")
+        == f"/files/report-{almost_a_hash}"
+    )
+    assert (
+        build_route_from_url(f"/files/report-{almost_a_hash}g")
+        == f"/files/report-{almost_a_hash}g"
+    )
+
+
 def test_replace_secrets():
     assert (
         build_route_from_url("/confirm/CnJ4DunhYfv2db6T1FRfciRBHtlNKOYrjoz")
