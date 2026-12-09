@@ -41,8 +41,8 @@ def current_route():
     return context.route if context else None
 
 
-def serve(path, file_wrapper=None):
-    environ = {"PATH_INFO": path, "QUERY_STRING": ""}
+def serve(path, file_wrapper=None, query=""):
+    environ = {"PATH_INFO": path, "QUERY_STRING": query}
     if file_wrapper:
         environ["wsgi.file_wrapper"] = file_wrapper
     setup_testing_defaults(environ)
@@ -411,6 +411,12 @@ def test_blocked_user_does_not_carry_over_to_the_next_request():
     client = Client()
     assert client.get("/free", {"user": "2"}).status_code == 403
     assert client.get("/free").status_code == 200
+
+
+def test_blocked_user_gets_403_through_the_wsgi_handler():
+    get_cache().config.blocked_uids = ["2"]
+    assert serve("/free", query="user=2").status_code == 403
+    assert serve("/free").status_code == 200
 
 
 def test_body_is_added_to_the_context_the_middleware_used():
