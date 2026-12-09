@@ -95,19 +95,12 @@ def test_no_decoy_request_without_a_path(monkeypatch):
     post.assert_not_called()
 
 
-def test_post_gets_a_decoy_request(monkeypatch):
-    post = answer({"kind": "form", "continuationId": "x", "bodyFields": []})
-    monkeypatch.setattr(sidequest.requests, "post", post)
-    assert try_sidequest(make_context(method="POST"), "/backups.zip") is None
-    assert post.call_args.kwargs["json"]["method"] == "POST"
-
-
-@pytest.mark.parametrize("method", ["PUT", "DELETE", "OPTIONS"])
-def test_other_methods_get_no_decoy_request(monkeypatch, method):
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "OPTIONS"])
+def test_aikido_chooses_the_methods_that_get_decoys(monkeypatch, method):
     post = answer(DECOY)
     monkeypatch.setattr(sidequest.requests, "post", post)
-    assert try_sidequest(make_context(method=method), "/backups.zip") is None
-    post.assert_not_called()
+    assert try_sidequest(make_context(method=method), "/backups.zip").status == 200
+    assert post.call_args.kwargs["json"]["method"] == method
 
 
 def test_no_decoy_request_when_protection_is_forced_off(monkeypatch):

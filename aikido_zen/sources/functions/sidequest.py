@@ -17,8 +17,6 @@ from aikido_zen.helpers.urls.get_api_url import get_api_url
 
 Decoy = namedtuple("Decoy", ["status", "headers", "body"])
 
-SIDEQUEST_METHODS = {"GET", "HEAD", "POST"}
-
 # The server frames the body it sends itself, and decoys are never cached.
 DROPPED_HEADERS = {"content-length", "trailer", "cache-control"}
 HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
@@ -54,7 +52,7 @@ def try_sidequest(context, raw_path):
     without the query string. A HEAD decoy keeps its body, like the app's own responses, so
     that the server drops it the same way and still sends the real Content-Length.
     """
-    if context.method not in SIDEQUEST_METHODS or not raw_path:
+    if not raw_path:
         return None
     if is_protection_forced_off_cached(context):
         return None
