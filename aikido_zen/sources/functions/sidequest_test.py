@@ -14,7 +14,12 @@ from aikido_zen.context import Context, current_context
 from aikido_zen.thread.thread_cache import get_cache
 from .sidequest import try_sidequest, inflight_requests, parse_decoy
 
-SETTINGS = {"responseTimeoutMs": 500, "maxInflightRequests": 2}
+SETTINGS = {
+    "responseTimeoutMs": 500,
+    "maxBodySizeBytes": 4096,
+    "maxInflightRequests": 2,
+}
+FORM = {"kind": "form", "continuationId": "c1", "bodyFields": ["answer", "challenge"]}
 
 
 @pytest.fixture(autouse=True)
@@ -44,6 +49,17 @@ def make_context(method="GET", settings=SETTINGS):
 def answer(data, status_code=200):
     return MagicMock(
         return_value=SimpleNamespace(status_code=status_code, json=lambda: data)
+    )
+
+
+def answers(*datas):
+    return MagicMock(
+        side_effect=[
+            SimpleNamespace(
+                status_code=200 if data else 204, json=lambda data=data: data
+            )
+            for data in datas
+        ]
     )
 
 
@@ -206,3 +222,124 @@ def test_decoy_without_headers_or_body():
         [("Cache-Control", "no-store")],
         b"",
     )
+
+
+URLENCODED = "application/x-www-form-urlencoded"
+JSON = "application/json"
+
+
+def body_reader(body, media_type=URLENCODED):
+    return MagicMock(return_value=None if body is None else (media_type, body))
+
+
+def test_form_submits_only_the_allowed_fields_within_the_deadline(monkeypatch):
+    post = answers(FORM, DECOY)
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    read_body = body_reader(b"answer=AB12&challenge=c-token&password=hunter2")
+
+    decoy = try_sidequest(make_context(method="POST"), "/backups.zip", read_body)
+
+    assert decoy.body == b"PK fake"
+    read_body.assert_called_once_with(SETTINGS["maxBodySizeBytes"])
+    submit = post.call_args_list[1]
+    assert submit.args[0].endswith("api/runtime/sidequest/submit")
+    assert submit.kwargs["json"] == {
+        "ipAddress": "1.2.3.4",
+        "continuationId": "c1",
+        "bodyFields": {"answer": "AB12", "challenge": "c-token"},
+    }
+    assert 0 < submit.kwargs["timeout"] < SETTINGS["responseTimeoutMs"] / 1000
+
+
+@pytest.mark.parametrize("data", [DECOY, None])
+def test_body_is_only_read_for_a_form(monkeypatch, data):
+    monkeypatch.setattr(sidequest.requests, "post", answers(data))
+    read_body = body_reader(b"answer=1")
+    try_sidequest(make_context(method="POST"), "/backups.zip", read_body)
+    read_body.assert_not_called()
+
+
+def test_json_form_submits_strings_booleans_and_safe_numbers(monkeypatch):
+    names = ["text", "yes", "one", "fraction", "digits", "zero", "null", "object"]
+    names += ["array", "max_int", "unsafe_int", "infinite", "huge", "min_int"]
+    post = answers({**FORM, "bodyFields": names}, DECOY)
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    body = (
+        b'{"text": "x", "yes": true, "one": 1, "fraction": -1.5, "digits": "1",'
+        b' "zero": 0, "null": null, "object": {"x": "y"}, "array": ["x"],'
+        b' "max_int": 9007199254740991, "unsafe_int": 9007199254740992,'
+        b' "infinite": 1e999, "huge": 1e300, "min_int": -9007199254740991,'
+        b' "other": "secret"}'
+    )
+
+    context = make_context(method="PUT")
+    assert try_sidequest(context, "/backups.zip", body_reader(body, JSON)) is not None
+    assert json.dumps(post.call_args.kwargs["json"]["bodyFields"]) == (
+        '{"text": "x", "yes": true, "one": 1, "fraction": -1.5, "digits": "1",'
+        ' "zero": 0, "max_int": 9007199254740991, "min_int": -9007199254740991}'
+    )
+
+
+@pytest.mark.parametrize(
+    "form, media_type, body",
+    [
+        (FORM, URLENCODED, None),
+        (FORM, URLENCODED, b"answer=1&answer=2&challenge=c"),
+        ({**FORM, "continuationId": ""}, URLENCODED, b"answer=1"),
+        ({**FORM, "bodyFields": "answer"}, URLENCODED, b"answer=1"),
+        ({**FORM, "bodyFields": ["answer", 1]}, URLENCODED, b"answer=1"),
+        (FORM, JSON, b""),
+        (FORM, JSON, b'["answer"]'),
+        (FORM, JSON, b'{"answer": "1"'),
+        (FORM, JSON, b'{"answer": NaN}'),
+        (FORM, JSON, b"[" * 2048 + b"]" * 2048),
+    ],
+)
+def test_form_without_a_usable_body_or_answer_is_not_submitted(
+    monkeypatch, form, media_type, body
+):
+    post = answers(form, DECOY)
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    context = make_context(method="POST")
+    read_body = body_reader(body, media_type)
+    assert try_sidequest(context, "/backups.zip", read_body) is None
+    assert post.call_count == 1
+
+
+def test_late_form_submit_runs_the_app(monkeypatch):
+    release = threading.Event()
+
+    def post(url, **kwargs):
+        if url.endswith("/submit"):
+            release.wait(2)
+            return SimpleNamespace(status_code=200, json=lambda: DECOY)
+        return SimpleNamespace(status_code=200, json=lambda: FORM)
+
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    context = make_context(
+        method="POST", settings={**SETTINGS, "responseTimeoutMs": 50}
+    )
+    try:
+        started = time.monotonic()
+        assert try_sidequest(context, "/backups.zip", body_reader(b"answer=1")) is None
+        assert time.monotonic() - started < 1
+        assert inflight_requests.count == 1
+    finally:
+        release.set()
+    assert wait_for_no_inflight_requests() == 0
+
+
+def test_no_form_submit_after_the_deadline(monkeypatch):
+    post = answers(FORM, DECOY)
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    context = make_context(
+        method="POST", settings={**SETTINGS, "responseTimeoutMs": 50}
+    )
+
+    def slow_read_body(max_bytes):
+        time.sleep(0.1)
+        return URLENCODED, b"answer=1"
+
+    assert try_sidequest(context, "/backups.zip", slow_read_body) is None
+    assert post.call_count == 1
+    assert inflight_requests.count == 0

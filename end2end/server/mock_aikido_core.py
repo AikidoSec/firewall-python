@@ -66,7 +66,7 @@ responses = {
 }
 
 events = []  # [{ 'event': ..., 'requestHeaders': ... }]
-sidequest_decoys = {}  # path -> decoy
+sidequest_decoys = {}  # path or continuationId -> decoy or form
 sidequest_lookups = []
 
 
@@ -119,6 +119,16 @@ def get_sidequest_response():
     lookup = request.get_json()
     sidequest_lookups.append(lookup)
     decoy = sidequest_decoys.get(lookup.get("path"))
+    if decoy is None:
+        return "", 204
+    return jsonify(decoy)
+
+
+@app.route('/api/runtime/sidequest/submit', methods=['POST'])
+def get_sidequest_submit():
+    submission = request.get_json()
+    sidequest_lookups.append(submission)
+    decoy = sidequest_decoys.get(submission.get("continuationId"))
     if decoy is None:
         return "", 204
     return jsonify(decoy)

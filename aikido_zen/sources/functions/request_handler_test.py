@@ -252,6 +252,7 @@ def test_sidequest_ip_gets_its_settings_on_the_context(sidequest):
     assert request_handler(stage="pre_response") is None
     assert current_context.get().sidequest_settings == {
         "responseTimeoutMs": 500,
+        "maxBodySizeBytes": 4096,
         "maxInflightRequests": 10,
     }
 
