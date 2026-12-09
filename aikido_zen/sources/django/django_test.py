@@ -1,6 +1,7 @@
 import asyncio
 import gc
 import json
+import logging
 from io import BytesIO
 from weakref import ref
 from wsgiref.util import FileWrapper, setup_testing_defaults
@@ -19,6 +20,7 @@ from django.core.handlers.wsgi import WSGIHandler
 from django.http import FileResponse, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.test import Client, override_settings
 from django.urls import path
+from django.utils.functional import lazy
 
 from aikido_zen.context import current_context, get_current_context
 
@@ -113,8 +115,24 @@ def view_using_the_test_client(request):
     )
 
 
+file_reads = []
+
+
+class RecordingFile(BytesIO):
+    def read(self, *args):
+        file_reads.append(current_route())
+        return super().read(*args)
+
+
 def file_view(request):
-    return FileResponse(BytesIO(b"contents"))
+    return FileResponse(RecordingFile(b"contents"))
+
+
+lazy_route = lazy(lambda: current_route() or "none", str)
+
+
+def lazy_stream_view(request):
+    return StreamingHttpResponse([lazy_route()])
 
 
 async def ok_async(request):
@@ -133,6 +151,7 @@ urlpatterns = [
     path("nested", nested_view),
     path("nested-test-client", view_using_the_test_client),
     path("file", file_view),
+    path("lazy-stream", lazy_stream_view),
     path("free-async", ok_async),
     path("nested-async", nested_async_view),
 ]
@@ -163,7 +182,8 @@ def test_streamed_body_gets_the_request_context_for_each_chunk():
     assert get_current_context() is None
 
 
-def test_stream_closed_early_runs_its_cleanup_and_releases_the_context():
+def test_stream_closed_early_runs_its_cleanup_and_releases_the_context(caplog):
+    caplog.set_level(logging.WARNING, logger="Zen")
     stream_cleanups.clear()
     stream_contexts.clear()
     response = serve("/stream")
@@ -173,6 +193,19 @@ def test_stream_closed_early_runs_its_cleanup_and_releases_the_context():
     assert get_current_context() is None
     gc.collect()
     assert stream_contexts[0]() is None
+
+
+def test_stream_read_to_the_end_releases_the_context_without_close(caplog):
+    caplog.set_level(logging.WARNING, logger="Zen")
+    stream_contexts.clear()
+    response = serve("/stream")
+    assert b"".join(response) == b"/stream/stream"
+    gc.collect()
+    assert stream_contexts[0]() is None
+
+
+def test_lazy_chunk_is_rendered_with_the_request_context():
+    assert b"".join(serve("/lazy-stream")) == b"/lazy-stream"
 
 
 @pytest.mark.parametrize("path", ["/nested", "/nested-test-client"])
@@ -192,7 +225,9 @@ async def test_nested_asgi_request_gives_the_outer_view_its_context_back():
     assert json.loads(body["body"]) == {"after_inner_request": "/nested-async"}
 
 
-def test_file_response_is_still_sent_with_the_servers_file_wrapper():
+def test_file_sent_with_the_servers_file_wrapper_is_read_with_the_request_context():
+    file_reads.clear()
     response = serve("/file", file_wrapper=FileWrapper)
     assert type(response) is FileWrapper
     assert b"".join(response) == b"contents"
+    assert set(file_reads) == {"/file"}
