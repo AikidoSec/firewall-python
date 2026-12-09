@@ -7,7 +7,6 @@ from .extract_wsgi_headers import extract_wsgi_headers
 from .build_url_from_wsgi import build_url_from_wsgi
 from ..parse_cookies import parse_cookies
 
-# set_wsgi_attributes_on_context reads these keys and every HTTP_ header.
 REQUEST_KEYS = {
     "REQUEST_METHOD",
     "QUERY_STRING",
