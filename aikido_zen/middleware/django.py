@@ -3,6 +3,7 @@
 from aikido_zen.context import current_context
 from aikido_zen.context.django import django_request_context
 from aikido_zen.helpers.logging import logger
+from aikido_zen.thread.thread_cache import get_cache
 from .should_block_request import should_block_request
 
 
@@ -29,9 +30,7 @@ class AikidoDjangoMiddleware:
             return self.get_response(request)
 
         # A short-circuited request never reaches Django's view hook to count the hit.
-        from aikido_zen.sources.functions.request_handler import request_handler
-
-        request_handler(stage="init")
+        get_cache().stats.increment_total_hits()
         if result["type"] == "ratelimited":
             message = "You are rate limited by Zen."
             if result["trigger"] == "ip" and result["ip"]:
