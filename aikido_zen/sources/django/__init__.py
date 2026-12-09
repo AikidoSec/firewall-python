@@ -1,6 +1,7 @@
 """`Django` source module"""
 
 from aikido_zen.context import current_context
+from aikido_zen.context.django import django_request_context
 from ..functions.request_handler import request_handler
 from .run_init_stage import run_init_stage
 from .stream_context import keep_context_for_stream
@@ -47,40 +48,41 @@ async def _get_response_async_after(func, instance, args, kwargs, return_value):
         request_handler(stage="post_response", status_code=return_value.status_code)
 
 
-def _end_request_context(func, instance, args, kwargs):
-    # The request ends here. A nested request puts the outer request's context back.
-    previous = current_context.get()
+def _with_request_context(func, instance, args, kwargs):
+    request = get_argument(args, kwargs, 0, "request")
+    token = current_context.set(django_request_context(request))
     try:
         response = func(*args, **kwargs)
         keep_context_for_stream(response)
         return response
     finally:
-        current_context.set(previous)
+        current_context.reset(token)
 
 
-async def _end_request_context_async(func, instance, args, kwargs):
-    previous = current_context.get()
+async def _with_request_context_async(func, instance, args, kwargs):
+    request = get_argument(args, kwargs, 0, "request")
+    token = current_context.set(django_request_context(request))
     try:
         response = await func(*args, **kwargs)
         keep_context_for_stream(response)
         return response
     finally:
-        current_context.set(previous)
+        current_context.reset(token)
 
 
 @on_import("django.core.handlers.base", "django")
 def patch(m):
     """
     Patch for _get_response (WSGI) and _get_response_async (ASGI)
-    - before: Parse body, create context & add middleware to run before a response
+    - before: Read the body after the application has configured its upload handlers
     - after: Check response code to see if route should be analyzed
     Patch for get_response (WSGI) and get_response_async (ASGI)
-    - End the context when it returns, keep it for the chunks of a streamed body
+    - Scope the context to the middleware chain and the chunks of a streamed body
     # https://github.com/django/django/blob/5865ff5adcf64da03d306dc32b36e87ae6927c85/django/core/handlers/base.py#L174
     """
     patch_function(m, "BaseHandler._get_response", _get_response_before)
     patch_function(m, "BaseHandler._get_response", _get_response_after)
     patch_function(m, "BaseHandler._get_response_async", _get_response_async_before)
     patch_function(m, "BaseHandler._get_response_async", _get_response_async_after)
-    patch_function(m, "BaseHandler.get_response", _end_request_context)
-    patch_function(m, "BaseHandler.get_response_async", _end_request_context_async)
+    patch_function(m, "BaseHandler.get_response", _with_request_context)
+    patch_function(m, "BaseHandler.get_response_async", _with_request_context_async)

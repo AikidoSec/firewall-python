@@ -1,6 +1,7 @@
 """Exports run_init_stage function"""
 
-from aikido_zen.context import Context
+from aikido_zen.context import current_context
+from aikido_zen.context.django import django_request_context
 from aikido_zen.helpers.logging import logger
 from .extract_body import extract_body_from_django_request
 from .extract_cookies import extract_cookies_from_django_request
@@ -9,22 +10,13 @@ from ..functions.request_handler import request_handler
 
 def run_init_stage(request):
     """Parse request and body, run "init" stage with request_handler"""
-    body = extract_body_from_django_request(request)
-    cookies = extract_cookies_from_django_request(request)
-
-    # In a separate try-catch we set the context :
     try:
-        context = None
-        if (
-            hasattr(request, "scope") and request.scope is not None
-        ):  # This request is an ASGI request
-            context = Context(req=request.scope, body=body, source="django_async")
-        elif hasattr(request, "META") and request.META is not None:  # WSGI request
-            context = Context(req=request.META, body=body, source="django")
-        else:
+        context = django_request_context(request, current_context.get())
+        current_context.set(context)
+        if context is None:
             return
-        context.set_cookies(cookies)
-        context.set_as_current_context()
+        context.set_body(extract_body_from_django_request(request))
+        context.set_cookies(extract_cookies_from_django_request(request))
 
         # Init stage needs to be run with context already set :
         request_handler(stage="init")

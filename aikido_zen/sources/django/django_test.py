@@ -21,6 +21,9 @@ from django.test import Client, override_settings
 from django.urls import path
 
 from aikido_zen.context import current_context, get_current_context
+from aikido_zen import set_rate_limit_group, set_user
+from aikido_zen.background_process.ipc import IPCClient
+from aikido_zen.thread.thread_cache import get_cache
 
 if not settings.configured:
     settings.configure(ALLOWED_HOSTS=["testserver"], SECRET_KEY="test")
@@ -178,9 +181,11 @@ urlpatterns = [
 @pytest.fixture(autouse=True)
 def run_around_tests():
     current_context.set(None)
+    get_cache().reset()
     with override_settings(ROOT_URLCONF=__name__):
         yield
     current_context.set(None)
+    get_cache().reset()
 
 
 @pytest.mark.parametrize(
@@ -268,3 +273,82 @@ def test_real_file_reaches_the_servers_file_wrapper_unchanged():
     with open(__file__, "rb") as file:
         assert b"".join(response) == file.read()
     response.close()
+
+
+def identify_request(get_response):
+    def middleware(request):
+        set_user({"id": "reader"})
+        set_rate_limit_group("team")
+        return get_response(request)
+
+    return middleware
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_rate_limit_checks_the_current_identity(asgi, monkeypatch):
+    endpoint = {"method": "GET", "route": "/free", "rateLimiting": {"enabled": True}}
+    monkeypatch.setattr(get_cache().config, "endpoints", [endpoint])
+    decisions = []
+
+    class LocalIPC:
+        def send_message(self, message):
+            if message.identifier == "SHOULD_RATELIMIT":
+                decisions.append(message.request)
+                return {"success": True, "data": {"block": True, "trigger": "group"}}
+            return {"success": False}
+
+    monkeypatch.setattr(IPCClient, "get", staticmethod(LocalIPC))
+
+    async def asgi_status():
+        client = ApplicationCommunicator(ASGIHandler(), scope_for("/free"))
+        await client.send_input({"type": "http.request", "body": b""})
+        start = await client.receive_output(5)
+        await client.wait()
+        return start["status"]
+
+    with override_settings(
+        MIDDLEWARE=[
+            f"{__name__}.identify_request",
+            "aikido_zen.middleware.AikidoDjangoMiddleware",
+        ]
+    ):
+        status = (
+            asyncio.run(asgi_status()) if asgi else Client().get("/free").status_code
+        )
+
+    assert status == 429
+    assert len(decisions) == 1
+    assert decisions[0]["user"] == {"id": "reader"}
+    assert decisions[0]["group"] == "team"
+    assert decisions[0]["route_metadata"]["route"] == "/free"
+    assert get_current_context() is None
+
+
+def use_the_real_ip_header(get_response):
+    def middleware(request):
+        request.META["REMOTE_ADDR"] = request.META["HTTP_X_REAL_IP"]
+        return get_response(request)
+
+    return middleware
+
+
+def test_rate_limit_checks_the_ip_an_earlier_middleware_set(monkeypatch):
+    endpoint = {"method": "GET", "route": "/free", "rateLimiting": {"enabled": True}}
+    monkeypatch.setattr(get_cache().config, "endpoints", [endpoint])
+    decisions = []
+
+    class LocalIPC:
+        def send_message(self, message):
+            if message.identifier == "SHOULD_RATELIMIT":
+                decisions.append(message.request)
+            return {"success": False}
+
+    monkeypatch.setattr(IPCClient, "get", staticmethod(LocalIPC))
+    with override_settings(
+        MIDDLEWARE=[
+            f"{__name__}.use_the_real_ip_header",
+            "aikido_zen.middleware.AikidoDjangoMiddleware",
+        ]
+    ):
+        assert Client().get("/free", HTTP_X_REAL_IP="10.1.1.1").status_code == 200
+    assert [decision["remote_address"] for decision in decisions] == ["10.1.1.1"]
