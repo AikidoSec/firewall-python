@@ -21,9 +21,12 @@ def config(**overrides):
 
 def test_config_is_applied_with_capped_limits():
     sidequest = Sidequest()
-    sidequest.apply_config(config(responseTimeoutMs=5000, maxInflightRequests=50))
+    sidequest.apply_config(
+        config(responseTimeoutMs=5000, maxBodySizeBytes=10**6, maxInflightRequests=50)
+    )
     assert sidequest.settings_for_ip("1.2.3.4") == {
         "responseTimeoutMs": 1000,
+        "maxBodySizeBytes": 10**6,
         "maxInflightRequests": 50,
     }
     assert not sidequest.settings_for_ip("5.6.7.8")
@@ -98,6 +101,7 @@ def test_ip_changes_add_and_remove_ips():
     )
     assert sidequest.settings_for_ip("5.6.7.8") == {
         "responseTimeoutMs": 500,
+        "maxBodySizeBytes": 4096,
         "maxInflightRequests": 10,
     }
     assert not sidequest.settings_for_ip("1.2.3.4")

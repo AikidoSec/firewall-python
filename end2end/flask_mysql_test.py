@@ -204,3 +204,42 @@ def test_sidequest_serves_a_decoy_to_a_sidequest_ip():
     lookups = requests.get("http://localhost:5000/mock/sidequest/lookups").json()
     assert {"ipAddress": "45.33.32.156", "method": "GET", "path": "/backups.zip"} in lookups
     assert all(lookup["ipAddress"] == "45.33.32.156" for lookup in lookups)
+
+
+def test_sidequest_form_submit_serves_the_next_decoy():
+    import base64
+
+    form = {"kind": "form", "continuationId": "c1", "bodyFields": ["answer"]}
+    download = {"kind": "decoy", "status": 200, "headers": {}, "bodyBase64": base64.b64encode(b"download").decode()}
+    requests.post("http://localhost:5000/mock/sidequest/decoys", json={"/create": form, "c1": download})
+
+    res = requests.post(
+        base_url_fw + "/create",
+        data={"answer": "AB12", "dog_name": "not sent"},
+        headers={"X-Forwarded-For": "45.33.32.156"},
+    )
+    assert res.status_code == 200
+    assert res.text == "download"
+
+    lookups = requests.get("http://localhost:5000/mock/sidequest/lookups").json()
+    assert lookups[-1] == {"ipAddress": "45.33.32.156", "continuationId": "c1", "bodyFields": {"answer": "AB12"}}
+
+
+def test_sidequest_form_miss_still_blocks_sql_injection_in_the_body():
+    form = {"kind": "form", "continuationId": "c1", "bodyFields": ["answer"]}
+    requests.post("http://localhost:5000/mock/sidequest/decoys", json={"/create": form})
+    attacks_before = len(filter_on_event_type(fetch_events_from_mock("http://localhost:5000"), "detected_attack"))
+
+    dog_name = 'Sidequest bobby", 1); -- '
+    res = requests.post(
+        base_url_fw + "/create",
+        data={"answer": "AB12", "dog_name": dog_name},
+        headers={"X-Forwarded-For": "45.33.32.156"},
+    )
+    assert res.status_code == 500
+
+    time.sleep(5)  # Wait for attack to be reported
+    attacks = filter_on_event_type(fetch_events_from_mock("http://localhost:5000"), "detected_attack")
+    assert len(attacks) == attacks_before + 1
+    assert attacks[-1]["attack"]["pathToPayload"] == ".dog_name"
+    assert attacks[-1]["attack"]["payload"] == '"Sidequest bobby\\", 1); -- "'

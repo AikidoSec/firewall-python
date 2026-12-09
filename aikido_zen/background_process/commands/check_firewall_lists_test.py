@@ -29,7 +29,11 @@ def test_sidequest_ip_gets_its_settings():
     )
     assert result == {
         "blocked": False,
-        "sidequest": {"responseTimeoutMs": 500, "maxInflightRequests": 10},
+        "sidequest": {
+            "responseTimeoutMs": 500,
+            "maxBodySizeBytes": 4096,
+            "maxInflightRequests": 10,
+        },
     }
 
 

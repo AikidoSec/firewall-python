@@ -1,3 +1,4 @@
+from functools import partial
 from weakref import ref
 from aikido_zen.context import Context
 from aikido_zen.helpers.get_argument import get_argument
@@ -9,6 +10,7 @@ import aikido_zen.sources.functions.request_handler as funcs
 from aikido_zen.sources.functions.request_handler import pre_response as should_block
 from aikido_zen.sources.functions.sidequest import try_sidequest
 from aikido_zen.context.wsgi.get_raw_path import get_raw_path
+from aikido_zen.context.wsgi.read_form_body import read_form_body
 
 
 @before_modify_return
@@ -62,7 +64,8 @@ def _call(func, instance, args, kwargs):
     should_block_current_request = should_block()
 
     if context1.sidequest_settings:
-        decoy = try_sidequest(context1, get_raw_path(environ))
+        read_body = partial(read_form_body, environ)
+        decoy = try_sidequest(context1, get_raw_path(environ), read_body)
         if decoy is not None:
             # Return before the request is counted, because decoys aren't app requests.
             return respond(
