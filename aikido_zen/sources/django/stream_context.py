@@ -6,8 +6,8 @@ from aikido_zen.helpers.logging import logger
 
 def keep_context_for_stream(response):
     """
-    A streamed body is read after get_response returns, so each chunk gets the
-    request's context back
+    A streamed body is read and closed after get_response returns, so each chunk
+    and each closer get the request's context back
     """
     if not getattr(response, "streaming", False):
         return
@@ -18,17 +18,23 @@ def keep_context_for_stream(response):
         if context is None or iterator is None:
             return
         chunks = _async_chunks if getattr(response, "is_async", False) else _chunks
+        holder = [context]
         # Setting streaming_content would clear FileResponse.file_to_stream, which
         # servers use to send the file with sendfile.
-        fields["_iterator"] = chunks(iterator, context)
+        fields["_iterator"] = chunks(iterator, holder)
+        closers = fields.get("_resource_closers")
+        if closers is not None:
+            # On close, the cleanup gets the request's context, which is then released.
+            closers[:] = [_with_context(closer, context) for closer in closers]
+            closers.append(holder.clear)
     except Exception as e:
         logger.debug("Exception occurred in keep_context_for_stream (Django): %s", e)
 
 
-def _chunks(iterator, context):
+def _chunks(iterator, holder):
     while True:
         previous = current_context.get()
-        current_context.set(context)
+        current_context.set(holder[0] if holder else None)
         try:
             chunk = next(iterator)
         except StopIteration:
@@ -38,11 +44,23 @@ def _chunks(iterator, context):
         yield chunk
 
 
-async def _async_chunks(iterator, context):
+def _with_context(closer, context):
+    def close():
+        previous = current_context.get()
+        current_context.set(context)
+        try:
+            closer()
+        finally:
+            current_context.set(previous)
+
+    return close
+
+
+async def _async_chunks(iterator, holder):
     next_chunk = iterator.__anext__
     while True:
         previous = current_context.get()
-        current_context.set(context)
+        current_context.set(holder[0] if holder else None)
         try:
             chunk = await next_chunk()
         except StopAsyncIteration:

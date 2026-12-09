@@ -1,6 +1,8 @@
 import asyncio
+import gc
 import json
 from io import BytesIO
+from weakref import ref
 from wsgiref.util import FileWrapper, setup_testing_defaults
 
 import pytest
@@ -75,10 +77,19 @@ def raises_view(request):
     raise RuntimeError("the view failed")
 
 
+stream_cleanups = []
+stream_contexts = []
+
+
 def stream_view(request):
+    stream_contexts.append(ref(get_current_context()))
+
     def body():
-        for _ in range(2):
-            yield current_route().encode()
+        try:
+            for _ in range(2):
+                yield current_route().encode()
+        finally:
+            stream_cleanups.append(current_route())
 
     return StreamingHttpResponse(body())
 
@@ -150,6 +161,18 @@ def test_streamed_body_gets_the_request_context_for_each_chunk():
     response = serve("/stream")
     assert b"".join(response) == b"/stream/stream"
     assert get_current_context() is None
+
+
+def test_stream_closed_early_runs_its_cleanup_and_releases_the_context():
+    stream_cleanups.clear()
+    stream_contexts.clear()
+    response = serve("/stream")
+    assert next(iter(response)) == b"/stream"
+    response.close()
+    assert stream_cleanups == ["/stream"]
+    assert get_current_context() is None
+    gc.collect()
+    assert stream_contexts[0]() is None
 
 
 @pytest.mark.parametrize("path", ["/nested", "/nested-test-client"])
