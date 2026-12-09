@@ -512,6 +512,15 @@ def test_previous_context_is_dropped_when_the_context_cannot_be_created():
         assert client.get("/context").json() == {}
 
 
+def test_context_is_dropped_when_the_request_cannot_be_read_again():
+    def half_updated(request):
+        get_current_context().url = None
+        raise ValueError("the middleware broke the request")
+
+    with patch.object(run_init_stage_module, "_get_request_context", half_updated):
+        assert Client().get("/context").json() == {}
+
+
 async def get_async(path, query_string=b"q=1", **headers):
     # AsyncClient sends an empty query string as str, ASGI servers send bytes.
     return await AsyncClient().get(path, QUERY_STRING=query_string, **headers)

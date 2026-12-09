@@ -43,6 +43,7 @@ def run_init_stage(request):
         request_handler(stage="init")
     except Exception as e:
         logger.debug("Exception occurred in run_init_stage function (Django): %s", e)
+        current_context.set(None)
 
 
 def _create_context(request):
