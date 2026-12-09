@@ -1,5 +1,10 @@
+from types import MethodType
+
 from aikido_zen.context import current_context
 from aikido_zen.helpers.logging import logger
+
+# Django turns these into bytes without running application code.
+_PLAIN_CHUNKS = (bytes, str, memoryview)
 
 
 def keep_context_for_stream(response):
@@ -25,12 +30,22 @@ def keep_context_for_stream(response):
             # On close, the cleanup gets the request's context, which is then released.
             closers[:] = [_with_context(closer, holder) for closer in closers]
             closers.append(holder.clear)
-        file = fields.get("file_to_stream")
-        if file is not None:
-            # A server's wsgi.file_wrapper reads the file itself, outside the chunks.
-            file.read = _with_context(file.read, holder)
+        _keep_context_for_file_reads(fields.get("file_to_stream"), holder)
     except Exception as e:
         logger.debug("Exception occurred in keep_context_for_stream (Django): %s", e)
+
+
+def _keep_context_for_file_reads(file, holder):
+    # The server's file_wrapper calls read() outside the chunks. Only a Python read()
+    # needs the context. Django's File only passes on the stored file's read().
+    for target in (file, getattr(file, "file", None)):
+        read = getattr(target, "read", None)
+        if isinstance(read, MethodType):
+            try:
+                target.read = _with_context(read, holder)
+                return
+            except AttributeError:
+                pass
 
 
 def _chunks(iterator, holder, make_bytes):
@@ -40,10 +55,9 @@ def _chunks(iterator, holder, make_bytes):
         try:
             chunk = next(iterator)
             # Django would turn a lazy string into bytes outside the request's context.
-            if not isinstance(chunk, bytes):
+            if not isinstance(chunk, _PLAIN_CHUNKS):
                 chunk = make_bytes(chunk)
         except StopIteration:
-            holder.clear()
             return
         finally:
             current_context.set(previous)
@@ -69,10 +83,9 @@ async def _async_chunks(iterator, holder, make_bytes):
         current_context.set(holder[0] if holder else None)
         try:
             chunk = await next_chunk()
-            if not isinstance(chunk, bytes):
+            if not isinstance(chunk, _PLAIN_CHUNKS):
                 chunk = make_bytes(chunk)
         except StopAsyncIteration:
-            holder.clear()
             return
         finally:
             current_context.set(previous)

@@ -17,6 +17,7 @@ from asgiref.testing import ApplicationCommunicator
 from django.conf import settings
 from django.core.handlers.asgi import ASGIHandler
 from django.core.handlers.wsgi import WSGIHandler
+from django.core.files.base import File
 from django.http import FileResponse, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.test import Client, override_settings
 from django.urls import path
@@ -128,11 +129,54 @@ def file_view(request):
     return FileResponse(RecordingFile(b"contents"))
 
 
+def django_file_view(request):
+    return FileResponse(File(RecordingFile(b"contents")))
+
+
+opened_files = []
+
+
+def real_file_view(request):
+    opened_files.append(open(__file__, "rb"))
+    return FileResponse(opened_files[-1])
+
+
 lazy_route = lazy(lambda: current_route() or "none", str)
 
 
 def lazy_stream_view(request):
     return StreamingHttpResponse([lazy_route()])
+
+
+closed_with = []
+
+
+class ClosableChunks:
+    def __iter__(self):
+        return iter([b"a", b"b"])
+
+    def close(self):
+        closed_with.append(current_route())
+
+
+class AsyncClosableChunks:
+    async def _chunks(self):
+        yield b"a"
+        yield b"b"
+
+    def __aiter__(self):
+        return self._chunks()
+
+    def close(self):
+        closed_with.append(current_route())
+
+
+def closable_stream_view(request):
+    return StreamingHttpResponse(ClosableChunks())
+
+
+async def async_closable_stream_view(request):
+    return StreamingHttpResponse(AsyncClosableChunks())
 
 
 async def ok_async(request):
@@ -151,7 +195,11 @@ urlpatterns = [
     path("nested", nested_view),
     path("nested-test-client", view_using_the_test_client),
     path("file", file_view),
+    path("django-file", django_file_view),
+    path("real-file", real_file_view),
     path("lazy-stream", lazy_stream_view),
+    path("closable-stream", closable_stream_view),
+    path("async-closable-stream", async_closable_stream_view),
     path("free-async", ok_async),
     path("nested-async", nested_async_view),
 ]
@@ -195,13 +243,35 @@ def test_stream_closed_early_runs_its_cleanup_and_releases_the_context(caplog):
     assert stream_contexts[0]() is None
 
 
-def test_stream_read_to_the_end_releases_the_context_without_close(caplog):
-    caplog.set_level(logging.WARNING, logger="Zen")
-    stream_contexts.clear()
-    response = serve("/stream")
-    assert b"".join(response) == b"/stream/stream"
-    gc.collect()
-    assert stream_contexts[0]() is None
+def test_stream_read_to_the_end_is_closed_with_the_request_context():
+    closed_with.clear()
+    response = serve("/closable-stream")
+    assert b"".join(response) == b"ab"
+    response.close()
+    assert closed_with == ["/closable-stream"]
+    assert get_current_context() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(django.VERSION < (4, 2), reason="Async streaming needs Django 4.2")
+async def test_async_stream_read_to_the_end_is_closed_with_the_request_context():
+    closed_with.clear()
+    communicator = ApplicationCommunicator(
+        ASGIHandler(), scope_for("/async-closable-stream")
+    )
+    await communicator.send_input(
+        {"type": "http.request", "body": b"", "more_body": False}
+    )
+    await communicator.receive_output(5)
+    body = b""
+    while True:
+        message = await communicator.receive_output(5)
+        body += message.get("body", b"")
+        if not message.get("more_body"):
+            break
+    await communicator.wait()
+    assert body == b"ab"
+    assert closed_with == ["/async-closable-stream"]
 
 
 def test_lazy_chunk_is_rendered_with_the_request_context():
@@ -225,9 +295,19 @@ async def test_nested_asgi_request_gives_the_outer_view_its_context_back():
     assert json.loads(body["body"]) == {"after_inner_request": "/nested-async"}
 
 
-def test_file_sent_with_the_servers_file_wrapper_is_read_with_the_request_context():
+@pytest.mark.parametrize("path", ["/file", "/django-file"])
+def test_file_sent_with_the_servers_file_wrapper_is_read_with_the_request_context(path):
     file_reads.clear()
-    response = serve("/file", file_wrapper=FileWrapper)
+    response = serve(path, file_wrapper=FileWrapper)
     assert type(response) is FileWrapper
     assert b"".join(response) == b"contents"
-    assert set(file_reads) == {"/file"}
+    assert set(file_reads) == {path}
+
+
+def test_real_file_reaches_the_servers_file_wrapper_unchanged():
+    response = serve("/real-file", file_wrapper=FileWrapper)
+    assert type(response) is FileWrapper
+    assert response.filelike is opened_files[-1]
+    with open(__file__, "rb") as file:
+        assert b"".join(response) == file.read()
+    response.close()
