@@ -1,5 +1,3 @@
-"""Exports keep_context_for_stream"""
-
 from aikido_zen.context import current_context
 from aikido_zen.helpers.logging import logger
 
