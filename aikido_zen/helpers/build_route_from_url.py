@@ -87,16 +87,13 @@ def replace_url_segment_with_param(segment):
     except ValueError:
         pass
 
-    if len(segment) in HASH_LENGTHS and HASH_REGEX.match(segment):
-        return ":hash"
-
-    if looks_like_a_secret(segment):
-        return ":secret"
-
-    if len(segment) > 32 and any(
+    if len(segment) >= 32 and any(
         len(part) in HASH_LENGTHS and HASH_REGEX.match(part)
         for part in segment.split("-")
     ):
         return ":hash"
+
+    if looks_like_a_secret(segment):
+        return ":secret"
 
     return segment
