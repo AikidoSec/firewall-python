@@ -1,0 +1,175 @@
+import asyncio
+import json
+from io import BytesIO
+from wsgiref.util import FileWrapper, setup_testing_defaults
+
+import pytest
+
+pytest.importorskip(
+    "django.http", reason="Django 4.0 imports cgi, which Python 3.13 removed"
+)
+
+import django
+from asgiref.testing import ApplicationCommunicator
+from django.conf import settings
+from django.core.handlers.asgi import ASGIHandler
+from django.core.handlers.wsgi import WSGIHandler
+from django.http import FileResponse, HttpResponse, JsonResponse, StreamingHttpResponse
+from django.test import Client, override_settings
+from django.urls import path
+
+from aikido_zen.context import current_context, get_current_context
+
+if not settings.configured:
+    settings.configure(ALLOWED_HOSTS=["testserver"], SECRET_KEY="test")
+    django.setup()
+
+
+def current_route():
+    context = get_current_context()
+    return context.route if context else None
+
+
+def serve(path, file_wrapper=None):
+    environ = {"PATH_INFO": path, "QUERY_STRING": ""}
+    if file_wrapper:
+        environ["wsgi.file_wrapper"] = file_wrapper
+    setup_testing_defaults(environ)
+    return WSGIHandler()(environ, lambda status, headers: None)
+
+
+def scope_for(path):
+    return {
+        "type": "http",
+        "method": "GET",
+        "path": path,
+        "root_path": "",
+        "query_string": b"",
+        "headers": [],
+        "client": ("1.1.1.1", 1),
+        "server": ("testserver", 80),
+        "scheme": "http",
+        "http_version": "1.1",
+    }
+
+
+async def run_inner_asgi_request(path):
+    messages = [{"type": "http.request", "body": b"", "more_body": False}]
+
+    async def receive():
+        if messages:
+            return messages.pop()
+        await asyncio.Event().wait()
+
+    async def send(message):
+        pass
+
+    await ASGIHandler()(scope_for(path), receive, send)
+
+
+def ok(request):
+    return HttpResponse("ok")
+
+
+def raises_view(request):
+    raise RuntimeError("the view failed")
+
+
+def stream_view(request):
+    def body():
+        for _ in range(2):
+            yield current_route().encode()
+
+    return StreamingHttpResponse(body())
+
+
+def nested_view(request):
+    inner = serve("/free")
+    after_inner_returned = current_route()
+    inner.close()
+    return JsonResponse(
+        {
+            "after_inner_returned": after_inner_returned,
+            "after_inner_closed": current_route(),
+        }
+    )
+
+
+def view_using_the_test_client(request):
+    Client().get("/free")
+    return JsonResponse(
+        {"after_inner_returned": current_route(), "after_inner_closed": current_route()}
+    )
+
+
+def file_view(request):
+    return FileResponse(BytesIO(b"contents"))
+
+
+async def ok_async(request):
+    return HttpResponse("ok")
+
+
+async def nested_async_view(request):
+    await run_inner_asgi_request("/free-async")
+    return JsonResponse({"after_inner_request": current_route()})
+
+
+urlpatterns = [
+    path("free", ok),
+    path("raises", raises_view),
+    path("stream", stream_view),
+    path("nested", nested_view),
+    path("nested-test-client", view_using_the_test_client),
+    path("file", file_view),
+    path("free-async", ok_async),
+    path("nested-async", nested_async_view),
+]
+
+
+@pytest.fixture(autouse=True)
+def run_around_tests():
+    current_context.set(None)
+    with override_settings(ROOT_URLCONF=__name__):
+        yield
+    current_context.set(None)
+
+
+@pytest.mark.parametrize(
+    "path, status",
+    [("/free", 200), ("/does-not-exist", 404), ("/raises", 500)],
+    ids=["served", "not_found", "view_raises"],
+)
+def test_request_context_ends_when_get_response_returns(path, status):
+    response = serve(path)
+    assert response.status_code == status
+    assert get_current_context() is None
+
+
+def test_streamed_body_gets_the_request_context_for_each_chunk():
+    response = serve("/stream")
+    assert b"".join(response) == b"/stream/stream"
+    assert get_current_context() is None
+
+
+@pytest.mark.parametrize("path", ["/nested", "/nested-test-client"])
+def test_nested_request_gives_the_outer_view_its_context_back(path):
+    body = json.loads(b"".join(serve(path)))
+    assert body == {"after_inner_returned": path, "after_inner_closed": path}
+
+
+@pytest.mark.asyncio
+async def test_nested_asgi_request_gives_the_outer_view_its_context_back():
+    communicator = ApplicationCommunicator(ASGIHandler(), scope_for("/nested-async"))
+    await communicator.send_input(
+        {"type": "http.request", "body": b"", "more_body": False}
+    )
+    await communicator.receive_output(5)
+    body = await communicator.receive_output(5)
+    assert json.loads(body["body"]) == {"after_inner_request": "/nested-async"}
+
+
+def test_file_response_is_still_sent_with_the_servers_file_wrapper():
+    response = serve("/file", file_wrapper=FileWrapper)
+    assert type(response) is FileWrapper
+    assert b"".join(response) == b"contents"
