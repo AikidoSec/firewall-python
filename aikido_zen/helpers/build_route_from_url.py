@@ -93,4 +93,10 @@ def replace_url_segment_with_param(segment):
     if looks_like_a_secret(segment):
         return ":secret"
 
+    if len(segment) > 32 and any(
+        len(part) in HASH_LENGTHS and HASH_REGEX.match(part)
+        for part in segment.split("-")
+    ):
+        return ":hash"
+
     return segment
