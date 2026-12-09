@@ -3,7 +3,6 @@
 from aikido_zen.context import current_context
 from aikido_zen.context.django import django_request_context
 from aikido_zen.helpers.logging import logger
-from aikido_zen.sources.functions.request_handler import request_handler
 from .should_block_request import should_block_request
 
 
@@ -30,6 +29,8 @@ class AikidoDjangoMiddleware:
             return self.get_response(request)
 
         # A short-circuited request never reaches Django's view hook to count the hit.
+        from aikido_zen.sources.functions.request_handler import request_handler
+
         request_handler(stage="init")
         if result["type"] == "ratelimited":
             message = "You are rate limited by Zen."
