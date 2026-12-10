@@ -467,6 +467,26 @@ def test_nested_request_gives_the_outer_view_its_context_back(body_app):
     }
 
 
+def test_request_whose_context_cannot_be_built_does_not_use_the_outer_one(body_app):
+    from werkzeug.test import EnvironBuilder
+
+    def serve(path, host):
+        environ = EnvironBuilder(path=path).get_environ()
+        environ["HTTP_HOST"] = host
+        response = body_app(environ, lambda status, headers: None)
+        body = b"".join(response)
+        response.close()
+        return body
+
+    @body_app.get("/inner")
+    def inner():
+        context = get_current_context()
+        return context.route if context else "no context"
+
+    body_app.add_url_rule("/outer", "outer", lambda: serve("/inner", "["))
+    assert serve("/outer", "localhost") == b"no context"
+
+
 def test_file_reaches_the_servers_file_wrapper_unchanged(body_app):
     from flask import send_file
     from werkzeug.test import EnvironBuilder
