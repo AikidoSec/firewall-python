@@ -23,7 +23,8 @@ async def test_pre_response_runs_when_the_body_cannot_be_read(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_blocked_request_marks_its_scope(monkeypatch):
+@pytest.mark.parametrize("app_around_it", [True, False])
+async def test_a_blocked_request_skips_post_response(monkeypatch, app_around_it):
     monkeypatch.setattr(
         starlette_routing, "request_handler", MagicMock(return_value=("blocked", 403))
     )
@@ -32,10 +33,13 @@ async def test_a_blocked_request_marks_its_scope(monkeypatch):
         starlette_routing, "create_starlette_response", lambda result: "block response"
     )
     route = AsyncMock()
-    request = MagicMock(scope={})
+    request_state = {"skip_post_response": False}
+    scope = {"aikido_zen.request": request_state} if app_around_it else {}
 
-    response = await starlette_routing.aik_route_func_wrapper(route)(request)
+    response = await starlette_routing.aik_route_func_wrapper(route)(
+        MagicMock(scope=scope)
+    )
 
     assert response == "block response"
-    assert request.scope["aikido_zen.blocked"] is True
+    assert request_state["skip_post_response"] is app_around_it
     route.assert_not_awaited()

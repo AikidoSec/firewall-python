@@ -31,9 +31,8 @@ def make_scope(**extra):
     }
 
 
-def respond(status, scope_update=None):
+def respond(status):
     async def app(scope, receive, send):
-        scope.update(scope_update or {})
         await send({"type": "http.response.start", "status": status, "headers": []})
         await send({"type": "http.response.body", "body": b""})
 
@@ -96,7 +95,27 @@ async def test_a_mounted_app_keeps_the_request_of_the_app_around_it(calls):
 
 
 @pytest.mark.asyncio
-async def test_a_response_from_a_zen_block_is_not_reported(calls):
-    await call(respond(403, {"aikido_zen.blocked": True}), make_scope())
+async def test_a_zen_block_behind_a_scope_copy_is_not_reported(calls):
+    async def blocked_route(scope, receive, send):
+        starlette_applications.skip_post_response(scope)
+        await respond(403)(scope, receive, send)
+
+    async def copying_middleware(scope, receive, send):
+        await blocked_route(dict(scope), receive, send)
+
+    await call(copying_middleware, make_scope())
 
     assert calls == [{"stage": "init"}]
+
+
+@pytest.mark.asyncio
+async def test_an_app_response_behind_a_scope_copy_is_reported(calls):
+    async def copying_middleware(scope, receive, send):
+        await respond(403)(dict(scope), receive, send)
+
+    await call(copying_middleware, make_scope())
+
+    assert calls == [
+        {"stage": "init"},
+        {"stage": "post_response", "status_code": 403},
+    ]
