@@ -123,3 +123,15 @@ def check_reported_routes(heartbeat_events):
     assert create_route["hits"] == 1
 
     assert ("GET", "/sync_route") in route_map
+
+
+def test_attack_wave_from_requests_that_get_a_404():
+    # One connection stays on one of the app's workers, and each worker counts its own scanner requests.
+    with requests.Session() as session:
+        for i in range(20):
+            res = session.get(f"http://localhost:8112/wp-login-{i}.php", headers={"X-Forwarded-For": "203.0.113.8"})
+            assert res.status_code == 404
+
+    time.sleep(5)  # Wait for the attack wave to be reported
+    waves = filter_on_event_type(fetch_events_from_mock("http://localhost:5000"), "detected_attack_wave")
+    assert [wave["request"]["ipAddress"] for wave in waves].count("203.0.113.8") == 1

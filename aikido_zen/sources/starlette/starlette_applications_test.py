@@ -1,0 +1,87 @@
+import pytest
+
+from aikido_zen.context import current_context
+from . import starlette_applications
+
+
+@pytest.fixture(autouse=True)
+def calls(monkeypatch):
+    current_context.set(None)
+    recorded = []
+    monkeypatch.setattr(
+        starlette_applications,
+        "request_handler",
+        lambda **kwargs: recorded.append(kwargs),
+    )
+    yield recorded
+    current_context.set(None)
+
+
+def make_scope(**extra):
+    return {
+        "type": "http",
+        "method": "GET",
+        "headers": [],
+        "query_string": b"",
+        "client": ("1.1.1.1", 0),
+        "server": ("localhost", 80),
+        "scheme": "http",
+        "path": "/",
+        **extra,
+    }
+
+
+def respond(status, scope_update=None):
+    async def app(scope, receive, send):
+        scope.update(scope_update or {})
+        await send({"type": "http.response.start", "status": status, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    return app
+
+
+async def call(app, scope):
+    sent = []
+
+    async def send(message):
+        sent.append(message["type"])
+
+    await starlette_applications._call(app, None, (scope, None, send), {})
+    return sent
+
+
+@pytest.mark.asyncio
+async def test_the_status_of_a_response_is_reported(calls):
+    sent = await call(respond(404), make_scope())
+
+    assert sent == ["http.response.start", "http.response.body"]
+    assert calls == [
+        {"stage": "init"},
+        {"stage": "post_response", "status_code": 404},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_mounted_app_keeps_the_request_of_the_app_around_it(calls):
+    inner = respond(200)
+    contexts = []
+
+    async def outer(scope, receive, send):
+        contexts.append(current_context.get())
+        await starlette_applications._call(inner, None, (scope, receive, send), {})
+        contexts.append(current_context.get())
+
+    await call(outer, make_scope())
+
+    assert contexts[0] is contexts[1]
+    assert calls == [
+        {"stage": "init"},
+        {"stage": "post_response", "status_code": 200},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_response_from_a_zen_block_is_not_reported(calls):
+    await call(respond(403, {"aikido_zen.blocked": True}), make_scope())
+
+    assert calls == [{"stage": "init"}]
