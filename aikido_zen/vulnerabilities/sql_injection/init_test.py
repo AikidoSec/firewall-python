@@ -1,5 +1,6 @@
 import os
 import pytest
+from pymysql.converters import escape_string
 from aikido_zen.helpers import zen_internals
 from aikido_zen.vulnerabilities.sql_injection import (
     detect_sql_injection,
@@ -486,12 +487,10 @@ def file_paths():
 
 # Define the Pytest tests
 for file_path in file_paths():
-    import MySQLdb
-
     with open(file_path, "r", encoding="utf-8") as file:
         for line in file:
             sql = line.rstrip("\n")
-            escaped_sql = MySQLdb._mysql.escape_string(sql).decode("utf-8")
+            escaped_sql = escape_string(sql)
 
             def test_sql_injection():
                 is_sql_injection(sql, sql)
