@@ -467,6 +467,21 @@ def test_nested_request_gives_the_outer_view_its_context_back(body_app):
     }
 
 
+def test_nested_request_ending_in_an_error_releases_the_outer_context(body_app):
+    from weakref import ref
+
+    outer_contexts = []
+
+    @body_app.get("/outer")
+    def outer():
+        outer_contexts.append(ref(get_current_context()))
+        body_app.test_client().get("/missing").close()
+        return "ok"
+
+    body_app.test_client().get("/outer").close()
+    assert outer_contexts[0]() is None
+
+
 def test_request_whose_context_cannot_be_built_does_not_use_the_outer_one(body_app):
     from werkzeug.test import EnvironBuilder
 

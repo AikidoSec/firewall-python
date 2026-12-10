@@ -78,10 +78,12 @@ def _with_request_context(func, instance, args, kwargs):
     try:
         response = _call(func, instance, args, kwargs)
         environ = get_argument(args, kwargs, 0, "environ")
-        return keep_context_for_body(response, current_context.get(), environ)
+        return keep_context_for_body(response, environ)
     finally:
         # Flask ends its request here, so later work on this thread is not part of it.
         current_context.reset(token)
+        # The token holds the outer context, and a handled exception can keep this frame.
+        del token
 
 
 @on_import("flask.app", "flask", version_requirement="2.2.4")
