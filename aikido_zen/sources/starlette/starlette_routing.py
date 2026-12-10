@@ -40,6 +40,7 @@ def aik_route_func_wrapper(func):
             if pre_response_results:
                 response = create_starlette_response(pre_response_results)
                 if response:
+                    req.scope["aikido_zen.blocked"] = True
                     # Make sure to not return when an error occurred or there is an invalid response
                     return response
         except Exception as e:
@@ -68,8 +69,6 @@ def aik_route_func_wrapper(func):
             # there are no compatibility issues and the behaviour remains unchanged.
             res = await functools.partial(run_in_threadpool, func)(*args, **kwargs)
 
-        # Code after response (post_response stage)
-        request_handler(stage="post_response", status_code=res.status_code)
         return res
 
     return aikido_route_func
