@@ -82,7 +82,10 @@ def test_flask_all_3_func_with_view_args_and_invalid_json_body():
     ) as mock_request_handler:
         IPCClient.reset()
         current_context.set(None)
-        mock_request_handler.return_value = None
+        contexts = []
+        mock_request_handler.side_effect = lambda **kwargs: contexts.append(
+            get_current_context()
+        )
 
         from flask import Flask
 
@@ -100,10 +103,11 @@ def test_flask_all_3_func_with_view_args_and_invalid_json_body():
 
         except TimeoutException:
             pass
+        context = contexts[0]
 
-        assert get_current_context().method == "POST"
-        assert get_current_context().body is None
-        assert get_current_context().headers == {
+        assert context.method == "POST"
+        assert context.body is None
+        assert context.headers == {
             "COOKIE": ["sessionId=abc123xyz456;"],
             "HEADER_1": ["header 1 value"],
             "HEADER_2": ["Header 2 value"],
@@ -116,8 +120,8 @@ def test_flask_all_3_func_with_view_args_and_invalid_json_body():
         assert calls[1][1]["stage"] == "post_response"
         assert calls[1][1]["status_code"] == 200
 
-        assert get_current_context().route_params["user"] == "JohnDoe"
-        assert get_current_context().route_params["age"] == "30"
+        assert context.route_params["user"] == "JohnDoe"
+        assert context.route_params["age"] == "30"
 
 
 def test_flask_all_3_func_with_malformed_cookie():
@@ -127,7 +131,10 @@ def test_flask_all_3_func_with_malformed_cookie():
     ) as mock_request_handler:
         IPCClient.reset()
         current_context.set(None)
-        mock_request_handler.return_value = None
+        contexts = []
+        mock_request_handler.side_effect = lambda **kwargs: contexts.append(
+            get_current_context()
+        )
 
         from flask import Flask
 
@@ -138,11 +145,12 @@ def test_flask_all_3_func_with_malformed_cookie():
             app.run()
         except TimeoutException:
             pass
+        context = contexts[0]
 
-        print(get_current_context())
+        print(context)
 
-        assert get_current_context().method == "POST"
-        assert get_current_context().cookies == {"\u0000" * 10: ""}
+        assert context.method == "POST"
+        assert context.cookies == {"\u0000" * 10: ""}
 
         calls = mock_request_handler.call_args_list
         assert len(calls) == 2
@@ -158,7 +166,10 @@ def test_flask_all_3_func_with_invalid_body():
     ) as mock_request_handler:
         IPCClient.reset()
         current_context.set(None)
-        mock_request_handler.return_value = None
+        contexts = []
+        mock_request_handler.side_effect = lambda **kwargs: contexts.append(
+            get_current_context()
+        )
 
         from flask import Flask
 
@@ -169,12 +180,11 @@ def test_flask_all_3_func_with_invalid_body():
             app.run()
         except TimeoutException:
             pass
+        context = contexts[0]
 
-        assert get_current_context().method == "POST"
-        assert (
-            get_current_context().body == None
-        )  # body is None since it's invalid json
-        assert get_current_context().headers == {
+        assert context.method == "POST"
+        assert context.body == None  # body is None since it's invalid json
+        assert context.headers == {
             "COOKIE": ["sessionId=abc123xyz456;"],
             "HEADER_1": ["header 1 value"],
             "HEADER_2": ["Header 2 value"],
@@ -194,7 +204,10 @@ def test_flask_all_3_func():
     ) as mock_request_handler:
         IPCClient.reset()
         current_context.set(None)
-        mock_request_handler.return_value = None
+        contexts = []
+        mock_request_handler.side_effect = lambda **kwargs: contexts.append(
+            get_current_context()
+        )
 
         from flask import Flask
 
@@ -205,9 +218,10 @@ def test_flask_all_3_func():
             app.run()
         except TimeoutException:
             pass
-        assert get_current_context().method == "POST"
-        assert get_current_context().body == None
-        assert get_current_context().headers == {
+        context = contexts[0]
+        assert context.method == "POST"
+        assert context.body == None
+        assert context.headers == {
             "COOKIE": ["sessionId=abc123xyz456;"],
             "HEADER_1": ["header 1 value"],
             "HEADER_2": ["Header 2 value"],
@@ -402,10 +416,114 @@ def test_streaming_response_keeps_flask_context_and_body(body_app):
         response.close()
 
 
+@pytest.mark.parametrize(
+    "path, status",
+    [("/", 200), ("/missing", 404), ("/raises", 500)],
+    ids=["served", "not_found", "view_raises"],
+)
+def test_request_context_ends_when_flask_returns(body_app, path, status):
+    body_app.add_url_rule("/", "index", lambda: "ok")
+
+    @body_app.get("/raises")
+    def raises():
+        raise RuntimeError("the view failed")
+
+    response = body_app.test_client().get(path)
+    assert response.status_code == status
+    assert get_current_context() is None
+    response.close()
+
+
+def test_streamed_body_gets_the_request_context_for_each_chunk(body_app):
+    def stream():
+        for _ in range(2):
+            yield get_current_context().route
+
+    body_app.add_url_rule(
+        "/stream", "stream", lambda: body_app.response_class(stream())
+    )
+    response = body_app.test_client().get("/stream", buffered=False)
+    assert get_current_context() is None
+    assert response.get_data() == b"/stream/stream"
+    response.close()
+
+
+def test_nested_request_gives_the_outer_view_its_context_back(body_app):
+    body_app.add_url_rule("/free", "free", lambda: "ok")
+
+    @body_app.get("/nested")
+    def nested():
+        inner = body_app.test_client().get("/free")
+        after_inner_returned = get_current_context().route
+        inner.close()
+        return {
+            "after_inner_returned": after_inner_returned,
+            "after_inner_closed": get_current_context().route,
+        }
+
+    assert body_app.test_client().get("/nested").get_json() == {
+        "after_inner_returned": "/nested",
+        "after_inner_closed": "/nested",
+    }
+
+
+def test_file_reaches_the_servers_file_wrapper_unchanged(body_app):
+    from flask import send_file
+    from werkzeug.test import EnvironBuilder
+    from wsgiref.util import FileWrapper
+
+    body_app.add_url_rule("/file", "file", lambda: send_file(__file__))
+    environ = EnvironBuilder(path="/file").get_environ()
+    environ["wsgi.file_wrapper"] = FileWrapper
+    response = body_app(environ, lambda status, headers: None)
+    assert type(response) is FileWrapper
+    response.close()
+
+
+def test_file_a_function_file_wrapper_returns_reaches_the_server_unchanged(body_app):
+    from flask import send_file
+    from werkzeug.test import EnvironBuilder
+
+    returned = []
+
+    def file_wrapper(file, block_size=8192):
+        returned.append(file)
+        return file
+
+    body_app.add_url_rule("/file", "file", lambda: send_file(__file__))
+    environ = EnvironBuilder(path="/file").get_environ()
+    environ["wsgi.file_wrapper"] = file_wrapper
+    response = body_app(environ, lambda status, headers: None)
+    assert response is returned[0]
+    response.close()
+
+
+def test_body_of_a_mounted_wsgi_app_reaches_the_server_unchanged(body_app):
+    from werkzeug.middleware.dispatcher import DispatcherMiddleware
+    from werkzeug.test import EnvironBuilder
+
+    body = [b"up"]
+
+    def metrics(environ, start_response):
+        start_response("200 OK", [("Content-Length", "2")])
+        return body
+
+    body_app.wsgi_app = DispatcherMiddleware(body_app.wsgi_app, {"/metrics": metrics})
+    environ = EnvironBuilder(path="/metrics").get_environ()
+    assert body_app(environ, lambda status, headers: None) is body
+
+
 @pytest.mark.parametrize("status", [200, 404, 405, 308])
 @pytest.mark.parametrize("hooks", [False, True])
-def test_unused_body_is_not_read(body_app, status, hooks):
+def test_unused_body_is_not_read(body_app, status, hooks, monkeypatch):
     from io import BytesIO
+
+    contexts = []
+    monkeypatch.setattr(
+        aikido_zen.sources.flask.funcs,
+        "request_handler",
+        lambda **kwargs: contexts.append(get_current_context()),
+    )
 
     body_app.add_url_rule("/known", endpoint="known", view_func=lambda: "ok")
     body_app.add_url_rule(
@@ -427,7 +545,7 @@ def test_unused_body_is_not_read(body_app, status, hooks):
         assert response.status_code == status
         read.assert_not_called()
         readinto.assert_not_called()
-        assert get_current_context().body is None
+        assert contexts[-1].body is None
         response.close()
 
 
@@ -620,17 +738,13 @@ def test_retained_request_does_not_keep_previous_agent_context(body_app, status)
 
     @body_app.get("/next")
     def next_request():
-        return "ok"
+        assert requests[0][0].get_data() == b"original"
+        return str(get_current_context().body)
 
     client = body_app.test_client()
     client.post("/body", data=b"original").close()
-    previous_request, context_ref = requests[0]
-    assert context_ref() is not None
-
-    client.get("/next").close()
-    assert context_ref() is None
-    assert previous_request.get_data() == b"original"
-    assert get_current_context().body is None
+    assert requests[0][1]() is None
+    assert client.get("/next").get_data(as_text=True) == "None"
 
 
 def test_reading_a_retained_request_does_not_change_the_next_context(body_app):
@@ -645,14 +759,12 @@ def test_reading_a_retained_request_does_not_change_the_next_context(body_app):
 
     @body_app.get("/next")
     def next_request():
-        return "ok"
+        assert requests[0].get_data() == b"original"
+        return str(get_current_context().body)
 
     client = body_app.test_client()
     client.post("/ignore", data=b"original").close()
-    client.get("/next").close()
-
-    assert requests[0].get_data() == b"original"
-    assert get_current_context().body is None
+    assert client.get("/next").get_data(as_text=True) == "None"
 
 
 def test_copied_context_before_flask_dispatch_keeps_its_data(body_app, monkeypatch):
@@ -681,7 +793,7 @@ def test_copied_context_before_flask_dispatch_keeps_its_data(body_app, monkeypat
     response = body_app.test_client().get("/next")
     response.close()
 
-    assert get_current_context().body is None
+    assert get_current_context() is None
     assert copies[0].run(lambda: get_current_context().body) == "original"
 
 
