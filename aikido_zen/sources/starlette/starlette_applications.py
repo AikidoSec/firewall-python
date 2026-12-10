@@ -7,11 +7,19 @@ from ...helpers.modify_arguments import modify_arguments
 from ...sinks import on_import, patch_function, before_modify_return
 
 
-def _report_status(scope, send):
+def skip_post_response(scope):
+    request_state = scope.get("aikido_zen.request")
+    # A Router can also run without a Starlette app around it, and then has no request state.
+    if request_state is not None:
+        request_state["skip_post_response"] = True
+
+
+def _report_status(request_state, send):
     async def send_and_report(message):
         # Zen's own block responses don't count as responses to a scanner.
-        if message.get("type") == "http.response.start" and not scope.get(
-            "aikido_zen.blocked"
+        if (
+            message.get("type") == "http.response.start"
+            and not request_state["skip_post_response"]
         ):
             request_handler(stage="post_response", status_code=message.get("status", 0))
         await send(message)
@@ -24,18 +32,20 @@ def _call(func, instance, args, kwargs):
     scope = get_argument(args, kwargs, 0, "scope")
     if not hasattr(scope, "get") or scope.get("type") != "http":
         return
-    if scope.get("aikido_zen.reports_status"):
-        return  # A mounted app shares the scope of the app around it, which set up the request.
-    scope["aikido_zen.reports_status"] = True
+    if "aikido_zen.request" in scope:
+        return  # A mounted app shares the request of the app around it, which set it up.
+    # A middleware's shallow copy of the scope still holds this same dict.
+    request_state = {"skip_post_response": False}
+    scope["aikido_zen.request"] = request_state
 
     new_context = Context(req=scope, source="starlette")
     new_context.set_as_current_context()
     request_handler(stage="init")
     send = get_argument(args, kwargs, 2, "send")
-    args, kwargs = modify_arguments(
-        args, kwargs, 2, "send", _report_status(scope, send)
+    new_args, new_kwargs = modify_arguments(
+        args, kwargs, 2, "send", _report_status(request_state, send)
     )
-    return func(*args, **kwargs)
+    return func(*new_args, **new_kwargs)
 
 
 @on_import("starlette.applications", "starlette", version_requirement="0.16.0")
