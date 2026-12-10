@@ -32,8 +32,11 @@ def _handle_request(func, args, kwargs):
     start_response = get_argument(args, kwargs, 1, "start_response")
 
     try:
-        current_context.set(Context(req=environ, source="odoo"))
-        environ["aikido_zen.odoo_context"] = ref(current_context.get())
+        context = Context(req=environ, source="odoo")
+        environ["aikido_zen.odoo_context"] = ref(context)
+        context.set_as_current_context()
+        # Odoo keeps a handled exception (exc.error_response), and its traceback holds this frame.
+        del context
         funcs.request_handler(stage="init")
         blocked = should_block()
     except Exception as e:

@@ -90,7 +90,6 @@ def patch(m):
     patching module flask.appimport
 
     - patches: Flask.__call__, also done by Sentry.
-      The context ends when it returns, the chunks and close of the response keep it.
     - patches: Flask.full_dispatch_request
     **Why?** full_dispatch_request gets called in the WSGI app. It gets called after all middleware. request_ctx is
     available, so we can extract data from it.
