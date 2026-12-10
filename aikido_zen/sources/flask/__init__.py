@@ -73,15 +73,15 @@ def _call(func, instance, args, kwargs):
             environ["werkzeug.request"] = None
 
 
-def _end_request_context(func, instance, args, kwargs):
-    previous = current_context.get()
+def _with_request_context(func, instance, args, kwargs):
+    token = current_context.set(None)
     try:
-        response = func(*args, **kwargs)
+        response = _call(func, instance, args, kwargs)
         environ = get_argument(args, kwargs, 0, "environ")
         return keep_context_for_body(response, current_context.get(), environ)
     finally:
         # Flask ends its request here, so later work on this thread is not part of it.
-        current_context.set(previous)
+        current_context.reset(token)
 
 
 @on_import("flask.app", "flask", version_requirement="2.2.4")
@@ -95,7 +95,6 @@ def patch(m):
     available, so we can extract data from it.
     (github src: https://github.com/pallets/flask/blob/bc143499cf1137a271a7cf75bdd3e16e43ede2f0/src/flask/app.py#L1529)
     """
-    patch_function(m, "Flask.__call__", _call)
-    patch_function(m, "Flask.__call__", _end_request_context)
+    patch_function(m, "Flask.__call__", _with_request_context)
     patch_function(m, "Flask.full_dispatch_request", _full_dispatch_request_before)
     patch_function(m, "Flask.full_dispatch_request", _full_dispatch_request_after)
