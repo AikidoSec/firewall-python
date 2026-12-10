@@ -40,19 +40,34 @@ def respond(status, scope_update=None):
     return app
 
 
-async def call(app, scope):
+async def call(app, scope, by_position=3):
     sent = []
 
     async def send(message):
         sent.append(message["type"])
 
-    await starlette_applications._call(app, None, (scope, None, send), {})
+    arguments = [("scope", scope), ("receive", None), ("send", send)]
+    args = tuple(value for _, value in arguments[:by_position])
+    kwargs = dict(arguments[by_position:])
+    await starlette_applications._call(app, None, args, kwargs)
     return sent
 
 
 @pytest.mark.asyncio
 async def test_the_status_of_a_response_is_reported(calls):
     sent = await call(respond(404), make_scope())
+
+    assert sent == ["http.response.start", "http.response.body"]
+    assert calls == [
+        {"stage": "init"},
+        {"stage": "post_response", "status_code": 404},
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by_position", [0, 2])
+async def test_send_passed_by_name_is_wrapped_too(calls, by_position):
+    sent = await call(respond(404), make_scope(), by_position)
 
     assert sent == ["http.response.start", "http.response.body"]
     assert calls == [
