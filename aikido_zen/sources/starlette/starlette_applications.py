@@ -3,6 +3,7 @@
 from aikido_zen.context import Context
 from ..functions.request_handler import request_handler
 from ...helpers.get_argument import get_argument
+from ...helpers.modify_arguments import modify_arguments
 from ...sinks import on_import, patch_function, before_modify_return
 
 
@@ -30,7 +31,11 @@ def _call(func, instance, args, kwargs):
     new_context = Context(req=scope, source="starlette")
     new_context.set_as_current_context()
     request_handler(stage="init")
-    return func(scope, args[1], _report_status(scope, args[2]))
+    send = get_argument(args, kwargs, 2, "send")
+    args, kwargs = modify_arguments(
+        args, kwargs, 2, "send", _report_status(scope, send)
+    )
+    return func(*args, **kwargs)
 
 
 @on_import("starlette.applications", "starlette", version_requirement="0.16.0")
