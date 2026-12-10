@@ -1,7 +1,7 @@
 from aikido_zen.context import current_context
 
 
-def keep_context_for_body(response, context, environ):
+def keep_context_for_body(response, environ):
     """
     The server reads and closes the body after the app returns, so each chunk and the
     close get the request's context back
@@ -15,7 +15,7 @@ def keep_context_for_body(response, context, environ):
         # No app code runs while these are sent, and servers use sendfile or the length
         # only on the object the app returned.
         return response
-    return _ResponseWithContext(response, context)
+    return _ResponseWithContext(response, current_context.get())
 
 
 class _ResponseWithContext:

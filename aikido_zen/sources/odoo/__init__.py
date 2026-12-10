@@ -21,7 +21,7 @@ def _call(func, instance, args, kwargs):
     try:
         response = _handle_request(func, args, kwargs)
         environ = get_argument(args, kwargs, 0, "environ")
-        return keep_context_for_body(response, current_context.get(), environ)
+        return keep_context_for_body(response, environ)
     finally:
         # Odoo ends its request here, so later work on this thread is not part of it.
         current_context.set(previous)
