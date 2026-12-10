@@ -1,5 +1,5 @@
 from weakref import ref
-from aikido_zen.context import Context
+from aikido_zen.context import Context, current_context
 from aikido_zen.helpers.get_argument import get_argument
 from aikido_zen.sinks import on_import, patch_function, before_modify_return, after
 from .extract_cookies import extract_cookies_from_flask_request_and_save_data
@@ -7,6 +7,7 @@ from .extract_query import extract_query_from_flask_request_and_save_data
 from .extract_view_args import extract_view_args_from_flask_request_and_save_data
 import aikido_zen.sources.functions.request_handler as funcs
 from aikido_zen.sources.functions.request_handler import pre_response as should_block
+from aikido_zen.sources.functions.response_with_context import keep_context_for_body
 
 
 @before_modify_return
@@ -72,17 +73,30 @@ def _call(func, instance, args, kwargs):
             environ["werkzeug.request"] = None
 
 
+def _end_request_context(func, instance, args, kwargs):
+    previous = current_context.get()
+    try:
+        response = func(*args, **kwargs)
+        environ = get_argument(args, kwargs, 0, "environ")
+        return keep_context_for_body(response, current_context.get(), environ)
+    finally:
+        # Flask ends its request here, so later work on this thread is not part of it.
+        current_context.set(previous)
+
+
 @on_import("flask.app", "flask", version_requirement="2.2.4")
 def patch(m):
     """
     patching module flask.appimport
 
     - patches: Flask.__call__, also done by Sentry.
+      The context ends when it returns, the chunks and close of the response keep it.
     - patches: Flask.full_dispatch_request
     **Why?** full_dispatch_request gets called in the WSGI app. It gets called after all middleware. request_ctx is
     available, so we can extract data from it.
     (github src: https://github.com/pallets/flask/blob/bc143499cf1137a271a7cf75bdd3e16e43ede2f0/src/flask/app.py#L1529)
     """
     patch_function(m, "Flask.__call__", _call)
+    patch_function(m, "Flask.__call__", _end_request_context)
     patch_function(m, "Flask.full_dispatch_request", _full_dispatch_request_before)
     patch_function(m, "Flask.full_dispatch_request", _full_dispatch_request_after)

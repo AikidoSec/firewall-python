@@ -9,6 +9,7 @@ import xmlrpc.client
 from weakref import ref
 
 import pytest
+import werkzeug.exceptions
 import werkzeug.wrappers
 import wrapt
 from werkzeug.test import EnvironBuilder
@@ -439,6 +440,23 @@ def test_context_is_restored_when_closing_the_response_fails(context, monkeypatc
         response.close()
     assert seen[0] is not context
     assert get_current_context() is context
+
+
+def test_context_is_released_when_odoo_handles_an_error(context, monkeypatch):
+    seen = []
+
+    def odoo_call(self, environ, start_response):
+        seen.append(ref(get_current_context()))
+        try:
+            raise werkzeug.exceptions.NotFound()
+        except werkzeug.exceptions.NotFound as exc:
+            exc.error_response = exc
+            return exc.error_response(environ, start_response)
+
+    response = _application(monkeypatch, odoo_call)(dict(ENVIRON), lambda *args: None)
+    response.close()
+
+    assert seen[0]() is None
 
 
 def test_previous_context_is_cleared_when_zen_cannot_build_one(context, monkeypatch):
