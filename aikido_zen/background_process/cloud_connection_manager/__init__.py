@@ -6,6 +6,7 @@ from aikido_zen.ratelimiting.rate_limiter import RateLimiter
 from aikido_zen.helpers.logging import logger
 from aikido_zen.helpers.get_current_unixtime_ms import get_unixtime_ms
 from .update_firewall_lists import update_firewall_lists
+from .update_sidequest import update_sidequest
 from ..api.http_api import ReportingApiHTTP
 from ..service_config import ServiceConfig
 from aikido_zen.storage.users import Users
@@ -14,6 +15,7 @@ from ..realtime.start_polling_for_changes import start_polling_for_changes
 from ..realtime.listen_for_config_updates import listen_for_config_updates
 from ...storage.ai_statistics import AIStatistics
 from ...storage.firewall_lists import FirewallLists
+from ...storage.sidequest import Sidequest
 from ...storage.statistics import Statistics
 from aikido_zen.helpers.env_vars.feature_flags import is_feature_enabled
 
@@ -47,6 +49,7 @@ class CloudConnectionManager:
             received_any_stats=True,
         )
         self.firewall_lists = FirewallLists()
+        self.sidequest = Sidequest()
         self.rate_limiter = RateLimiter(
             max_items=5000, time_to_live_in_ms=120 * 60 * 1000  # 120 minutes
         )
@@ -86,6 +89,10 @@ class CloudConnectionManager:
     def update_firewall_lists(self):
         """Will update service config with blocklist of IP addresses"""
         return update_firewall_lists(self)
+
+    def update_sidequest(self):
+        """Fetches which client IPs get decoys"""
+        return update_sidequest(self)
 
     def report_api_event(self, event):
         if not self.token:

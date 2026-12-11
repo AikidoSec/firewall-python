@@ -9,6 +9,7 @@ from ...background_process.service_config import ServiceConfig
 from ...context import Context, current_context
 from ...helpers.headers import Headers
 from ...storage.firewall_lists import FirewallLists
+from ...storage.sidequest import Sidequest
 from ...storage.statistics import Statistics
 from ...vulnerabilities.attack_wave_detection.attack_wave_detector import (
     AttackWaveDetector,
@@ -42,8 +43,10 @@ def run_around_tests():
 class MyMockComms:
     def __init__(self):
         self.firewall_lists = FirewallLists()
+        self.sidequest = Sidequest()
         self.conn_manager = MagicMock()
         self.conn_manager.firewall_lists = self.firewall_lists
+        self.conn_manager.sidequest = self.sidequest
         self.conn_manager.statistics = Statistics()
         self.conn_manager.attack_wave_detector = AttackWaveDetector()
         self.attacks = []
@@ -224,10 +227,37 @@ def patch_firewall_lists(func):
                 kwargs["firewall_lists"] = ipc.firewall_lists
             if "statistics" in sig.parameters:
                 kwargs["statistics"] = ipc.conn_manager.statistics
+            if "sidequest" in sig.parameters:
+                kwargs["sidequest"] = ipc.sidequest
 
             return func(*args, **kwargs)
 
     return wrapper
+
+
+@patch_firewall_lists
+def test_sidequest_ip_gets_its_settings_on_the_context(sidequest):
+    sidequest.apply_config(
+        {
+            "updatedAt": 1,
+            "enabled": True,
+            "sidequestIPs": ["1.2.3.4"],
+            "responseTimeoutMs": 500,
+            "maxBodySizeBytes": 4096,
+            "maxInflightRequests": 10,
+        }
+    )
+    create_service_config()
+    set_context("1.2.3.4", route="/other")
+    assert request_handler(stage="pre_response") is None
+    assert current_context.get().sidequest_settings == {
+        "responseTimeoutMs": 500,
+        "maxInflightRequests": 10,
+    }
+
+    set_context("5.6.7.8", route="/other")
+    assert request_handler(stage="pre_response") is None
+    assert current_context.get().sidequest_settings is None
 
 
 @patch_firewall_lists

@@ -173,3 +173,34 @@ def test_firewall_list_hits_in_heartbeat():
         assert user_agent_hits.get("monitoredtestbot", 0) >= 1
 
     wait_for_heartbeats("http://localhost:5000", check)
+
+
+def test_sidequest_serves_a_decoy_to_a_sidequest_ip():
+    import base64
+
+    decoy = {
+        "kind": "decoy",
+        "status": 200,
+        "headers": {"Content-Type": "text/plain", "Content-Length": "999", "Transfer-Encoding": "chunked"},
+        "bodyBase64": base64.b64encode(b"backup index").decode(),
+    }
+    requests.post("http://localhost:5000/mock/sidequest/decoys", json={"/backups.zip": decoy})
+
+    res = requests.get(base_url_fw + "/backups.zip?x=1", headers={"X-Forwarded-For": "45.33.32.156"})
+    assert res.status_code == 200
+    assert res.text == "backup index"
+    assert res.headers["Cache-Control"] == "no-store"
+    assert res.headers["Content-Length"] == str(len("backup index"))
+    assert "Transfer-Encoding" not in res.headers
+
+    res = requests.head(base_url_fw + "/backups.zip", headers={"X-Forwarded-For": "45.33.32.156"})
+    assert res.status_code == 200
+    assert res.text == ""
+    assert res.headers["Content-Length"] == str(len("backup index"))
+
+    res = requests.get(base_url_fw + "/backups.zip", headers={"X-Forwarded-For": "45.33.32.157"})
+    assert res.status_code == 404
+
+    lookups = requests.get("http://localhost:5000/mock/sidequest/lookups").json()
+    assert {"ipAddress": "45.33.32.156", "method": "GET", "path": "/backups.zip"} in lookups
+    assert all(lookup["ipAddress"] == "45.33.32.156" for lookup in lookups)

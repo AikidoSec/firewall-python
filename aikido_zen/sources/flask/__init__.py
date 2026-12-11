@@ -7,6 +7,8 @@ from .extract_query import extract_query_from_flask_request_and_save_data
 from .extract_view_args import extract_view_args_from_flask_request_and_save_data
 import aikido_zen.sources.functions.request_handler as funcs
 from aikido_zen.sources.functions.request_handler import pre_response as should_block
+from aikido_zen.sources.functions.sidequest import try_sidequest
+from aikido_zen.context.wsgi.get_raw_path import get_raw_path
 
 
 @before_modify_return
@@ -55,21 +57,32 @@ def _call(func, instance, args, kwargs):
     # Old requests may outlive their response; avoid retaining our captured data.
     environ["aikido_zen.context"] = ref(context1)
     context1.set_as_current_context()
-    funcs.request_handler(stage="init")
 
     # Checks for blocked IPs, blocked UAs, ...
     should_block_current_request = should_block()
-    if should_block_current_request is not None:
-        from flask import Response
 
-        msg, status_code = should_block_current_request
-        try:
-            return Response(msg, status=status_code, mimetype="text/plain")(
-                environ, start_response
+    if context1.sidequest_settings:
+        decoy = try_sidequest(context1, get_raw_path(environ))
+        if decoy is not None:
+            # Return before the request is counted, because decoys aren't app requests.
+            return respond(
+                environ, start_response, decoy.body, decoy.status, headers=decoy.headers
             )
-        finally:
-            # Match Flask's teardown because blocked requests never enter Flask.
-            environ["werkzeug.request"] = None
+
+    funcs.request_handler(stage="init")
+    if should_block_current_request is not None:
+        msg, status_code = should_block_current_request
+        return respond(environ, start_response, msg, status_code, mimetype="text/plain")
+
+
+def respond(environ, start_response, body, status, **kwargs):
+    from flask import Response
+
+    try:
+        return Response(body, status=status, **kwargs)(environ, start_response)
+    finally:
+        # Match Flask's teardown because these requests never enter Flask.
+        environ["werkzeug.request"] = None
 
 
 @on_import("flask.app", "flask", version_requirement="2.2.4")

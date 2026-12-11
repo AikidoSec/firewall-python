@@ -57,6 +57,21 @@ class ReportingApiHTTP(ReportingApi):
             return {"success": False, "error": "unknown"}
         return self.to_api_response(res)
 
+    def fetch_sidequest_config(self, token):
+        """Fetches which client IPs get decoys, and the limits for looking them up"""
+        try:
+            res = requests.get(
+                self.reporting_url + "api/runtime/sidequest/config",
+                timeout=3,
+                headers={"Authorization": str(token)},
+            )
+        except TimeoutExceeded:
+            return {"success": False, "error": "timeout"}
+        except Exception as e:
+            logger.debug("Failed to fetch Sidequest config: %s", str(e))
+            return {"success": False, "error": "unknown"}
+        return self.to_api_response(res)
+
 
 def get_headers(token):
     """Returns headers"""
