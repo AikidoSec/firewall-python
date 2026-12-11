@@ -23,6 +23,7 @@ from django.urls import path
 from aikido_zen.context import current_context, get_current_context
 from aikido_zen import set_rate_limit_group, set_user
 from aikido_zen.background_process.ipc import IPCClient
+from aikido_zen.storage.attack_wave_detector_store import attack_wave_detector_store
 from aikido_zen.thread.thread_cache import get_cache
 
 if not settings.configured:
@@ -371,3 +372,43 @@ def test_request_is_counted_once_when_the_aikido_middleware_blocks_it_or_not(
     with override_settings(MIDDLEWARE=["aikido_zen.middleware.AikidoDjangoMiddleware"]):
         assert Client().get("/free").status_code == status
     assert get_cache().stats.total_hits == 1
+
+
+@pytest.fixture
+def attack_waves():
+    detector = attack_wave_detector_store._get_detector()
+    detector.suspicious_requests_map.clear()
+    detector.sent_events_map.clear()
+    return lambda: get_cache().stats.attack_waves_detected
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_scanner_requests_answered_with_a_404_report_an_attack_wave(asgi, attack_waves):
+    async def asgi_status(path):
+        client = ApplicationCommunicator(ASGIHandler(), scope_for(path))
+        await client.send_input({"type": "http.request", "body": b""})
+        start = await client.receive_output(5)
+        await client.wait()
+        return start["status"]
+
+    for i in range(15):
+        path = f"/wp-login-{i}.php"
+        status = (
+            asyncio.run(asgi_status(path)) if asgi else Client().get(path).status_code
+        )
+        assert status == 404
+    assert attack_waves() == 1
+
+
+def answer_every_request_itself(get_response):
+    def middleware(request):
+        return HttpResponse(status=404)
+
+    return middleware
+
+
+def test_a_response_from_a_middleware_counts_for_attack_waves(attack_waves):
+    with override_settings(MIDDLEWARE=[f"{__name__}.answer_every_request_itself"]):
+        for i in range(15):
+            assert Client().get(f"/wp-login-{i}.php").status_code == 404
+    assert attack_waves() == 1
