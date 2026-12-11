@@ -47,12 +47,27 @@ def extract_strings_and_nesting(obj, path_to_payload):
         return results, MAX_TRAVERSAL_DEPTH + 1
 
     nesting = 0
+    # A str child that can't be a JWT (that needs exactly two dots) is added below
+    # with the path the recursive call would give, to save one call per string.
+    # Whatever else the str branch adds for a string must be added there too.
+    add_directly = len(path_to_payload) + 1 < MAX_TRAVERSAL_DEPTH
 
     if is_mapping(obj):
         #  Stringifying the dict and adding it as user input is resource intensive
         #  And in most cases shouldn't be necessary.
+        path = build_path_to_payload(path_to_payload)
+        # build_path_to_payload gives "." for the root, which isn't a prefix.
+        prefix = path if path_to_payload else ""
         for key, value in obj.items():
-            results[key] = build_path_to_payload(path_to_payload)
+            results[key] = path
+            if (
+                add_directly
+                and isinstance(value, str)
+                and ("." not in value or value.count(".") != 2)
+            ):
+                results[value] = prefix + "." + key
+                nesting = nesting or 1
+                continue
             child_results, child_nesting = extract_strings_and_nesting(
                 value, path_to_payload + [{"type": "object", "key": key}]
             )
@@ -64,7 +79,17 @@ def extract_strings_and_nesting(obj, path_to_payload):
         #  Add the stringified array as well to the results, there might
         #  be accidental concatenation if the client expects a string but gets the array
         #  E.g. HTTP Parameter pollution
+        path = build_path_to_payload(path_to_payload)
+        prefix = path if path_to_payload else ""
         for i, value in enumerate(obj):
+            if (
+                add_directly
+                and isinstance(value, str)
+                and ("." not in value or value.count(".") != 2)
+            ):
+                results[value] = f"{prefix}.[{i}]"
+                nesting = nesting or 1
+                continue
             child_results, child_nesting = extract_strings_and_nesting(
                 value, path_to_payload + [{"type": "array", "index": i}]
             )
@@ -73,7 +98,7 @@ def extract_strings_and_nesting(obj, path_to_payload):
             nesting = max(nesting, child_nesting + 1)
 
         if nesting <= MAX_TRAVERSAL_DEPTH:
-            results[str(obj)] = build_path_to_payload(path_to_payload)
+            results[str(obj)] = path
 
     if isinstance(obj, str):
         results[obj] = build_path_to_payload(path_to_payload)
