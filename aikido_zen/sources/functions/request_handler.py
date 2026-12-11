@@ -62,6 +62,8 @@ def pre_response():
 
     # Do a check on firewall lists, this happens in background because of the heavy data.
     ipc = IPCClient.get()
+    if not ipc:
+        return None
     check_fw_lists_res = ipc.send_message(
         check_firewall_lists.generate(
             ip=context.remote_address, user_agent=context.get_user_agent()
