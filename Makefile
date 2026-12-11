@@ -70,7 +70,7 @@ binaries_make_dir:
 	mkdir -p .cache/binaries/
 .cache/binaries/%:
 	@echo "Downloading $*..."
-	curl -L -o $@ $(BASE_URL)/$*
+	curl -fsSL --retry 3 -o $@ $(BASE_URL)/$*
 
 # Binaries from another release may not match the Python bindings, so download them again.
 .PHONY: check_binaries
