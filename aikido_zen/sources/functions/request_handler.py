@@ -15,7 +15,7 @@ from ...storage.attack_wave_detector_store import attack_wave_detector_store
 ANALYSIS_ON_FIRST_X_ROUTES = 20
 
 
-def request_handler(stage, status_code=0):
+def request_handler(stage, status_code=0, discover_route=True):
     """This will check for rate limiting, Allowed IP's, useful routes, etc."""
     try:
         if stage == "init":
@@ -26,7 +26,7 @@ def request_handler(stage, status_code=0):
         if stage == "pre_response":
             return pre_response()
         if stage == "post_response":
-            return post_response(status_code)
+            return post_response(status_code, discover_route)
     except Exception as e:
         logger.debug("Exception occurred in request_handler : %s", e)
     return None
@@ -87,7 +87,7 @@ def pre_response():
     return None
 
 
-def post_response(status_code):
+def post_response(status_code, discover_route=True):
     """Checks if the current route is useful and performs attack wave detection"""
     context = ctx.get_current_context()
     if not context:
@@ -113,7 +113,7 @@ def post_response(status_code):
             ipc.send_message_async(put_event.generate(event))
 
     # Check if the current route is useful for API discovery
-    is_curr_route_useful = is_useful_route(
+    is_curr_route_useful = discover_route and is_useful_route(
         status_code,
         context.route,
         context.method,
