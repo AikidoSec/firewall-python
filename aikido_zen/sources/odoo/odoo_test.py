@@ -14,6 +14,7 @@ import wrapt
 from werkzeug.test import EnvironBuilder
 
 import aikido_zen.sources.odoo as odoo_source
+from aikido_zen.background_process.ipc import IPCClient
 from aikido_zen.context import Context, current_context, get_current_context
 from aikido_zen.sources.odoo.extract_request import save_route_args
 from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
@@ -452,6 +453,23 @@ def test_previous_context_is_cleared_when_zen_cannot_build_one(context, monkeypa
     application(dict(ENVIRON), lambda *args: None)
 
     assert seen == [None]
+
+
+def test_request_input_is_scanned_without_a_token(context, monkeypatch):
+    seen = []
+
+    def odoo_call(self, environ, start_response):
+        seen.append(get_current_context())
+        return [b"ok"]
+
+    module = _odoo_http()
+    module.Application.__call__ = odoo_call
+    odoo_source.patch_odoo_http(module)
+    monkeypatch.setattr(IPCClient, "get", staticmethod(lambda: None))
+    module.Application()(dict(ENVIRON), lambda *args: None)
+
+    assert seen[0] is not context
+    assert _scan(_sql(WSGI_PAYLOAD), seen[0])
 
 
 def test_blocked_request_gets_a_plain_response_without_odoo(context, monkeypatch):
