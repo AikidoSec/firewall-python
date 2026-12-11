@@ -4,6 +4,7 @@ Mainly exports the `get_ip_from_request` function
 
 import socket
 import os
+import re
 from functools import lru_cache
 from typing import List, Optional, Tuple
 
@@ -78,6 +79,10 @@ def parse_ip(entry: str) -> Optional[str]:
         ip = ip[1 : ip.index("]:")]
     elif ip.count(":") == 1:
         ip = ip.split(":")[0]
+    if "%" in ip:
+        ip, zone = ip.split("%", 1)
+        if ":" not in ip or not re.fullmatch(r"[a-zA-Z0-9._~-]+", zone):
+            return None
     return ip if is_ip(ip) else None
 
 
