@@ -2,6 +2,9 @@ import pytest
 import pickle
 import json
 from aikido_zen.context import Context, get_current_context, current_context
+from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
+    context_contains_sql_injection,
+)
 
 LEVELS_TOO_DEEP_TO_PARSE = 1_000_000
 
@@ -343,3 +346,46 @@ def test_set_bytes_with_json_prefix_too_deep_to_parse(opening):
     context = Context(req=basic_wsgi_req, body=body, source="flask")
     assert isinstance(context.body, str)
     assert context.body.endswith("1' OR 1=1 -- ")
+
+
+@pytest.mark.parametrize("delimiter", [";", "?", "#", "\n", "\r", "\t"])
+@pytest.mark.parametrize(
+    "source, req",
+    [
+        ("django", lambda path: dict(basic_wsgi_req, PATH_INFO=path)),
+        (
+            "starlette",
+            lambda path: {
+                "method": "GET",
+                "headers": [],
+                "query_string": b"",
+                "client": ("1.1.1.1", 0),
+                "server": ("localhost", 80),
+                "scheme": "http",
+                "path": path,
+            },
+        ),
+    ],
+)
+def test_decoded_delimiter_in_a_path_parameter_does_not_hide_the_rest(
+    delimiter, source, req
+):
+    value = "x" + delimiter + "' OR '1'='1"
+    context = Context(req=req("/users/" + value), source=source)
+    sql = "SELECT * FROM users WHERE name = '" + value + "'"
+    result = context_contains_sql_injection(sql, "op", context, "mysql")
+    assert result["source"] == "route_params"
+    assert result["payload"] == value
+
+
+def test_route_keeps_the_path_after_a_decoded_delimiter():
+    context = Context(
+        req=dict(basic_wsgi_req, PATH_INFO="/files?/private"), source="flask"
+    )
+    assert context.route == "/files%3F/private"
+
+
+def test_a_command_split_over_path_segments_is_scanned_whole():
+    path = "/ls /etc;id"
+    context = Context(req=dict(basic_wsgi_req, PATH_INFO=path), source="django")
+    assert "ls /etc;id" in context.route_params
