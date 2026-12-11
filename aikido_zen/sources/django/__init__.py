@@ -41,7 +41,13 @@ def _with_request_context(func, instance, args, kwargs):
     token = current_context.set(django_request_context(request))
     try:
         response = func(*args, **kwargs)
-        request_handler(stage="post_response", status_code=response.status_code)
+        # A middleware can answer any path, for example with a redirect to HTTPS, so
+        # only a request that matched a URL pattern adds a route.
+        request_handler(
+            stage="post_response",
+            status_code=response.status_code,
+            discover_route=request.resolver_match is not None,
+        )
         keep_context_for_stream(response)
         return response
     finally:
@@ -53,7 +59,11 @@ async def _with_request_context_async(func, instance, args, kwargs):
     token = current_context.set(django_request_context(request))
     try:
         response = await func(*args, **kwargs)
-        request_handler(stage="post_response", status_code=response.status_code)
+        request_handler(
+            stage="post_response",
+            status_code=response.status_code,
+            discover_route=request.resolver_match is not None,
+        )
         keep_context_for_stream(response)
         return response
     finally:
