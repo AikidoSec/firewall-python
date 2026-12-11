@@ -49,6 +49,7 @@ class Context:
         self.user = None
         self.rate_limit_group = None
         self.parsed_userinput = {}
+        self.sql_candidates = {}
         self.xml = {}
         self.outgoing_req_redirects = []
         self.set_body(body)
