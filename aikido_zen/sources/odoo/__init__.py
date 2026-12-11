@@ -7,6 +7,7 @@ from aikido_zen.helpers.logging import logger
 from aikido_zen.sinks import after, before, on_import, patch_function
 import aikido_zen.sources.functions.request_handler as funcs
 from aikido_zen.sources.functions.request_handler import pre_response as should_block
+from aikido_zen.sources.functions.response_with_context import keep_context_for_body
 
 from .extract_request import save_body, save_route_args, save_rpc_params
 
@@ -15,43 +16,15 @@ from .extract_request import save_body, save_route_args, save_rpc_params
 _reading_json = contextvars.ContextVar("aikido_zen_odoo_reading_json", default=False)
 
 
-class _ResponseWithContext:
-    def __init__(self, response, context):
-        self._response = response
-        self._chunks = iter(response)
-        self._context = context
-
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        token = current_context.set(self._context)
-        try:
-            return next(self._chunks)
-        finally:
-            current_context.reset(token)
-
-    def close(self):
-        close = getattr(self._response, "close", None)
-        if close is None:
-            return
-        token = current_context.set(self._context)
-        try:
-            close()
-        finally:
-            current_context.reset(token)
-
-
 def _call(func, instance, args, kwargs):
     previous = current_context.get()
     try:
         response = _handle_request(func, args, kwargs)
-        request_context = current_context.get()
+        environ = get_argument(args, kwargs, 0, "environ")
+        return keep_context_for_body(response, environ)
     finally:
         # Odoo ends its request here, so later work on this thread is not part of it.
         current_context.set(previous)
-    # A streamed body is read after this returns, so it gets the request's context back.
-    return _ResponseWithContext(response, request_context)
 
 
 def _handle_request(func, args, kwargs):
@@ -62,6 +35,8 @@ def _handle_request(func, args, kwargs):
         context = Context(req=environ, source="odoo")
         environ["aikido_zen.odoo_context"] = ref(context)
         context.set_as_current_context()
+        # Odoo keeps a handled exception (exc.error_response), and its traceback holds this frame.
+        del context
         funcs.request_handler(stage="init")
         blocked = should_block()
     except Exception as e:
