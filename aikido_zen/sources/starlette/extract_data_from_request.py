@@ -1,6 +1,7 @@
 """Exports function extract_data_from_request"""
 
 from aikido_zen.context import get_current_context
+from aikido_zen.helpers.keep_all_values import keep_all_values
 
 
 async def extract_data_from_request(request):
@@ -22,7 +23,7 @@ async def extract_data_from_request(request):
             form_data = None
         if form_data:
             # Convert to dict object :
-            context.set_body(dict(form_data.items()))
+            context.set_body(keep_all_values(form_data))
     if not context.body:
         context.set_body(await request.body())
 

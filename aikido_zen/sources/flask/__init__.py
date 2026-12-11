@@ -1,6 +1,7 @@
 from weakref import ref
 from aikido_zen.context import Context
 from aikido_zen.helpers.get_argument import get_argument
+from aikido_zen.helpers.keep_all_values import keep_all_values
 from aikido_zen.sinks import on_import, patch_function, before_modify_return, after
 from .extract_cookies import extract_cookies_from_flask_request_and_save_data
 from .extract_query import extract_query_from_flask_request_and_save_data
@@ -33,9 +34,11 @@ def _body_read_after(func, instance, args, kwargs, return_value):
     if context is None:
         return
     form = instance.__dict__.get("form")
-    if form and context.body is not form:
-        context.set_body(form)
-        context.parsed_userinput.pop("body", None)
+    if form:
+        body = keep_all_values(form)
+        if context.body != body:
+            context.set_body(body)
+            context.parsed_userinput.pop("body", None)
     elif context.body is None and return_value:
         context.set_body(return_value)
 

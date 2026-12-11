@@ -497,13 +497,70 @@ def test_large_upload_remains_available_and_only_form_fields_are_captured(body_a
     @body_app.post("/body")
     def view():
         assert len(request.files["file"].read()) == 10 * 1024 * 1024
-        assert get_current_context().body.getlist("name") == ["upload"]
+        assert get_current_context().body["name"] == "upload"
         assert "file" not in get_current_context().body
         return "ok"
 
     response = body_app.test_client().post(
         "/body",
         data={"name": "upload", "file": (BytesIO(b"x" * 10 * 1024 * 1024), "x.bin")},
+    )
+    assert response.status_code == 200
+    response.close()
+
+
+def test_every_value_of_a_repeated_form_field_is_inspected(body_app):
+    from flask import request
+    from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
+        context_contains_sql_injection,
+    )
+
+    attack = "Malicious Pet', 'Gru from the Minions') --"
+
+    @body_app.post("/body")
+    def view():
+        names = ", ".join(f"('{name}')" for name in request.form.getlist("name"))
+        result = context_contains_sql_injection(
+            sql=f"INSERT INTO pets(name) VALUES {names}",
+            operation="psycopg2.Cursor.execute",
+            context=get_current_context(),
+            dialect="postgres",
+        )
+        assert result["payload"] == attack
+        assert result["pathToPayload"] == ".name.[1]"
+        assert get_current_context().body["age"] == "3"
+        return "ok"
+
+    response = body_app.test_client().post(
+        "/body", data={"name": ["Doggo", attack], "age": "3"}
+    )
+    assert response.status_code == 200
+    response.close()
+
+
+def test_every_value_of_a_repeated_cookie_is_inspected(body_app):
+    from flask import request
+    from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
+        context_contains_sql_injection,
+    )
+
+    attack = "Malicious'),('Gru')--"
+
+    @body_app.get("/cookies")
+    def view():
+        names = ", ".join(f"('{name}')" for name in request.cookies.getlist("name"))
+        result = context_contains_sql_injection(
+            sql=f"INSERT INTO pets(name) VALUES {names}",
+            operation="psycopg2.Cursor.execute",
+            context=get_current_context(),
+            dialect="postgres",
+        )
+        assert result["source"] == "cookies"
+        assert result["payload"] == attack
+        return "ok"
+
+    response = body_app.test_client(use_cookies=False).get(
+        "/cookies", headers={"Cookie": f"name=Doggo; name={attack}"}
     )
     assert response.status_code == 200
     response.close()
