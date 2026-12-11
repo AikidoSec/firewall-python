@@ -382,21 +382,24 @@ def attack_waves():
     return lambda: get_cache().stats.attack_waves_detected
 
 
+async def status_over_asgi(path):
+    client = ApplicationCommunicator(ASGIHandler(), scope_for(path))
+    await client.send_input({"type": "http.request", "body": b""})
+    start = await client.receive_output(5)
+    await client.wait()
+    return start["status"]
+
+
+def get_status(path, asgi):
+    return (
+        asyncio.run(status_over_asgi(path)) if asgi else Client().get(path).status_code
+    )
+
+
 @pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
 def test_scanner_requests_answered_with_a_404_report_an_attack_wave(asgi, attack_waves):
-    async def asgi_status(path):
-        client = ApplicationCommunicator(ASGIHandler(), scope_for(path))
-        await client.send_input({"type": "http.request", "body": b""})
-        start = await client.receive_output(5)
-        await client.wait()
-        return start["status"]
-
     for i in range(15):
-        path = f"/wp-login-{i}.php"
-        status = (
-            asyncio.run(asgi_status(path)) if asgi else Client().get(path).status_code
-        )
-        assert status == 404
+        assert get_status(f"/wp-login-{i}.php", asgi) == 404
     assert attack_waves() == 1
 
 
@@ -412,3 +415,15 @@ def test_a_response_from_a_middleware_counts_for_attack_waves(attack_waves):
         for i in range(15):
             assert Client().get(f"/wp-login-{i}.php").status_code == 404
     assert attack_waves() == 1
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_only_requests_that_match_a_url_pattern_add_a_route(asgi):
+    assert get_status("/free", asgi) == 200
+    with override_settings(
+        MIDDLEWARE=["django.middleware.security.SecurityMiddleware"],
+        SECURE_SSL_REDIRECT=True,
+    ):
+        assert get_status("/never-configured", asgi) == 301
+    routes = get_cache().routes.routes.values()
+    assert [route["path"] for route in routes] == ["/free"]
