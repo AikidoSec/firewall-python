@@ -158,9 +158,9 @@ def test_bypass_surrogate_bytes_sql_injection():
 
 def test_attack_wave_from_requests_that_get_a_404():
     for i in range(20):
-        res = requests.get(f"{base_url_fw}/wp-login-{i}.php", headers={"X-Forwarded-For": "203.0.113.10"})
+        res = requests.get(f"{base_url_fw}/wp-login-{i}.php", headers={"X-Forwarded-For": "1.2.3.4"})
         assert res.status_code == 404
 
     time.sleep(5)  # Wait for the attack wave to be reported
     waves = filter_on_event_type(fetch_events_from_mock("http://localhost:5000"), "detected_attack_wave")
-    assert [wave["request"]["ipAddress"] for wave in waves].count("203.0.113.10") == 1
+    assert [wave["request"]["ipAddress"] for wave in waves].count("1.2.3.4") == 1
