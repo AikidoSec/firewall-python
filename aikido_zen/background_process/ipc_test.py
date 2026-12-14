@@ -400,8 +400,8 @@ def test_trickled_reply_does_not_restart_the_timeout(resources, servers):
         "success": False,
         "error": "timeout",
     }
-    assert_released(resources, [])
     assert time.monotonic() - started < 0.5
+    assert_released(resources, [])
 
 
 @pytest.mark.parametrize("timeout", [0, -1])
