@@ -26,17 +26,20 @@ from .commands import process_incoming_command
 EMPTY_QUEUE_INTERVAL = 5  # 5 seconds
 
 
-class ReportingScheduler(sched.scheduler):
+class ReportingScheduler:
     """Wake the reporting thread when the SSE listener queues a config update."""
 
     def __init__(self):
         self._wakeup = Event()
-        super().__init__(delayfunc=self._wait)
+        self.scheduler = sched.scheduler(delayfunc=self._wait)
 
-    def enterabs(self, *args, **kwargs):
-        event = super().enterabs(*args, **kwargs)
+    def enter(self, *args, **kwargs):
+        event = self.scheduler.enter(*args, **kwargs)
         self._wakeup.set()
         return event
+
+    def run(self):
+        self.scheduler.run()
 
     def _wait(self, seconds):
         self._wakeup.wait(seconds)
