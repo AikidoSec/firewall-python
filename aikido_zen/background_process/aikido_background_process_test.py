@@ -3,12 +3,38 @@ import json
 import socket
 from multiprocessing import connection
 from queue import Queue
+from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
+from aikido_zen.background_process.aikido_background_process import ReportingScheduler
 from aikido_zen.background_process.commands import process_incoming_command
+
+
+def test_config_update_wakes_scheduler_waiting_for_a_later_event():
+    scheduler = ReportingScheduler()
+    waiting = Event()
+    applied = Event()
+    wait = scheduler.delayfunc
+
+    def signal_wait(seconds):
+        waiting.set()
+        wait(seconds)
+
+    def apply_config():
+        scheduler.cancel(later)
+        applied.set()
+
+    scheduler.delayfunc = signal_wait
+    later = scheduler.enter(10, 1, lambda: None)
+    thread = Thread(target=scheduler.run, daemon=True)
+    thread.start()
+    assert waiting.wait(1)
+    scheduler.enter(0, 1, apply_config)
+    assert applied.wait(1)
+    thread.join(1)
 
 
 def test_event_is_acknowledged_after_enqueueing():
@@ -60,12 +86,8 @@ def test_event_queued_before_the_connection_manager_exists_is_reported(monkeypat
     scheduler = Mock()
     monkeypatch.setattr(background, "CloudConnectionManager", ConnectionManager)
     monkeypatch.setattr(background, "ReportingApiHTTP", lambda **kwargs: None)
-    monkeypatch.setattr(
-        background, "sched", SimpleNamespace(scheduler=lambda *args: scheduler)
-    )
-    monkeypatch.setattr(
-        background, "time", SimpleNamespace(monotonic=None, sleep=lambda seconds: None)
-    )
+    monkeypatch.setattr(background, "ReportingScheduler", lambda: scheduler)
+    monkeypatch.setattr(background, "time", SimpleNamespace(sleep=lambda seconds: None))
     process = object.__new__(background.AikidoBackgroundProcess)
     process.queue = Queue()
     process.connection_manager = None

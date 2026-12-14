@@ -10,7 +10,7 @@ import sched
 import traceback
 import sys
 import platform
-from threading import Thread
+from threading import Event, Thread
 from queue import Queue
 from aikido_zen.helpers.get_agent_session_id import set_agent_session_id
 from aikido_zen.helpers.logging import logger
@@ -24,6 +24,23 @@ from aikido_zen.helpers.urls.get_api_url import get_api_url
 from .commands import process_incoming_command
 
 EMPTY_QUEUE_INTERVAL = 5  # 5 seconds
+
+
+class ReportingScheduler(sched.scheduler):
+    """Wake the reporting thread when the SSE listener queues a config update."""
+
+    def __init__(self):
+        self._wakeup = Event()
+        super().__init__(delayfunc=self._wait)
+
+    def enterabs(self, *args, **kwargs):
+        event = super().enterabs(*args, **kwargs)
+        self._wakeup.set()
+        return event
+
+    def _wait(self, seconds):
+        self._wakeup.wait(seconds)
+        self._wakeup.clear()
 
 
 class AikidoBackgroundProcess:
@@ -70,9 +87,7 @@ class AikidoBackgroundProcess:
     def reporting_thread(self):
         """Reporting thread"""
         logger.debug("Started reporting thread")
-        event_scheduler = sched.scheduler(
-            time.monotonic, time.sleep
-        )  # Create an event scheduler
+        event_scheduler = ReportingScheduler()
 
         api = ReportingApiHTTP(reporting_url=get_api_url())
         # We need to pass along the scheduler so that the heartbeat also gets sent
