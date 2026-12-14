@@ -14,7 +14,8 @@ from aikido_zen.background_process.commands import process_incoming_command
 
 
 def test_config_update_wakes_scheduler_waiting_for_a_later_event():
-    scheduler = ReportingScheduler()
+    reporting = ReportingScheduler()
+    scheduler = reporting.scheduler
     waiting = Event()
     applied = Event()
     wait = scheduler.delayfunc
@@ -29,10 +30,10 @@ def test_config_update_wakes_scheduler_waiting_for_a_later_event():
 
     scheduler.delayfunc = signal_wait
     later = scheduler.enter(10, 1, lambda: None)
-    thread = Thread(target=scheduler.run, daemon=True)
+    thread = Thread(target=reporting.run, daemon=True)
     thread.start()
     assert waiting.wait(1)
-    scheduler.enter(0, 1, apply_config)
+    reporting.enter(0, 1, apply_config)
     assert applied.wait(1)
     thread.join(1)
 
