@@ -2,7 +2,12 @@
 Aikido can rate limit urls, IPs, Users
 """
 
+import socket
+
 from .get_ratelimited_endpoint import get_ratelimited_endpoint
+
+
+_IPV4_MAPPED_PREFIX = b"\x00" * 10 + b"\xff\xff"
 
 
 def should_ratelimit_request(
@@ -62,4 +67,19 @@ def get_key_for_user(endpoint, user):
 
 def get_key_for_ip(endpoint, remote_address):
     method, route = endpoint.get("method"), endpoint.get("route")
-    return f"{method}:{route}:ip:{remote_address}"
+    return f"{method}:{route}:ip:{_ip_rate_limit_bucket(remote_address)}"
+
+
+def _ip_rate_limit_bucket(ip):
+    if ":" not in ip:
+        return ip
+
+    try:
+        packed = socket.inet_pton(socket.AF_INET6, ip.partition("%")[0])
+    except (OSError, ValueError):
+        return ip
+
+    if packed.startswith(_IPV4_MAPPED_PREFIX):
+        return socket.inet_ntoa(packed[-4:])
+
+    return f"{packed[:8].hex()}/64"

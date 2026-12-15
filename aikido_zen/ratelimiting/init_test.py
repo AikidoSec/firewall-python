@@ -35,7 +35,21 @@ def create_connection_manager(
     return cm
 
 
-def test_rate_limits_by_ip():
+@pytest.mark.parametrize(
+    "first, second, shared",
+    [
+        ("192.0.2.1", "192.0.2.1", True),
+        ("192.0.2.1", "192.0.2.2", False),
+        ("2001:db8:0:1::1", "2001:0DB8:0000:0001:abcd:0:0:2", True),
+        ("2001:db8:0:1::1", "2001:db8:0:2::1", False),
+        ("fe80::1%en0", "fe80::2%2", True),
+        ("::ffff:192.0.2.1", "192.0.2.1", True),
+        ("::ffff:192.0.2.1", "0:0:0:0:0:ffff:c000:201", True),
+        ("::ffff:192.0.2.1", "0:0:0:0:0:ffff:c000:202", False),
+        ("2001:db8::1/64", "2001:db8::2", False),
+    ],
+)
+def test_rate_limits_by_ip(first, second, shared):
     cm = create_connection_manager(
         [
             {
@@ -45,26 +59,22 @@ def test_rate_limits_by_ip():
                 "rateLimiting": {
                     "enabled": True,
                     "maxRequests": 3,
-                    "windowSizeInMS": 1000,
+                    "windowSizeInMS": 60_000,
                 },
             },
         ]
     )
     route_metadata = create_route_metadata()
-    assert should_ratelimit_request(route_metadata, "1.2.3.4", None, cm) == {
-        "block": False
-    }
-    assert should_ratelimit_request(route_metadata, "1.2.3.4", None, cm) == {
-        "block": False
-    }
-    assert should_ratelimit_request(route_metadata, "1.2.3.4", None, cm) == {
-        "block": False
-    }
-    assert should_ratelimit_request(route_metadata, "1.2.3.4", None, cm) == {
-        "block": True,
-        "trigger": "ip",
-        "retry_after_seconds": ANY,
-    }
+    for _ in range(3):
+        assert should_ratelimit_request(route_metadata, first, None, cm) == {
+            "block": False
+        }
+
+    result = should_ratelimit_request(route_metadata, second, None, cm)
+    if shared:
+        assert result == {"block": True, "trigger": "ip", "retry_after_seconds": ANY}
+    else:
+        assert result == {"block": False}
 
 
 def test_rate_limiting_ip_allowed():
