@@ -50,7 +50,7 @@ def sync(monkeypatch):
     context.route, context.method, context.remote_address = "/test", "POST", "1.2.3.4"
     token = current_context.set(context)
     ipc = MagicMock()
-    ipc.send_message_async.side_effect = lambda message: sync_data.process(
+    ipc.send_message.side_effect = lambda message: sync_data.process(
         manager, over_ipc(message.request), None
     )
     generate_schema = MagicMock(wraps=get_api_info)
@@ -269,8 +269,8 @@ def test_flush_called_with_correct_args(mock_get_ipc, thread_cache: ThreadCache)
     }
     assert PackagesStore.export() == []
 
-    mock_ipc.send_message_async.assert_called_once()
-    (message,) = mock_ipc.send_message_async.call_args.args
+    mock_ipc.send_message.assert_called_once()
+    (message,) = mock_ipc.send_message.call_args.args
     assert message.identifier == "SYNC_DATA"
     assert message.timeout_in_sec == 5
     assert message.request == {
@@ -358,8 +358,8 @@ def test_sync_data_for_users(mock_get_ipc, thread_cache: ThreadCache):
     with test_utils.patch_time(time_ms=-1):
         thread_cache.flush()
 
-    mock_ipc.send_message_async.assert_called_once()
-    (message,) = mock_ipc.send_message_async.call_args.args
+    mock_ipc.send_message.assert_called_once()
+    (message,) = mock_ipc.send_message.call_args.args
     assert message.identifier == "SYNC_DATA"
     assert message.timeout_in_sec == 5
     assert message.request == {
@@ -405,7 +405,7 @@ def test_empty_batch_skips_ipc_even_with_known_routes(sync):
     cache, _, ipc, _, _ = sync
     cache.routes.initialize_route({"method": "GET", "route": "/test"})
     cache.flush()
-    ipc.send_message_async.assert_not_called()
+    ipc.send_message.assert_not_called()
 
 
 def test_flush_batches_requests_and_skips_the_next_idle_interval(sync):
@@ -413,10 +413,10 @@ def test_flush_batches_requests_and_skips_the_next_idle_interval(sync):
     for _ in range(20):
         cache.stats.increment_total_hits()
         post_response(200)
-    ipc.send_message_async.assert_not_called()
+    ipc.send_message.assert_not_called()
     cache.flush()
     cache.flush()
-    ipc.send_message_async.assert_called_once()
+    ipc.send_message.assert_called_once()
     assert manager.statistics.total_hits == 20
     assert sum(route["hits"] for route in manager.routes) == 20
 
@@ -501,7 +501,7 @@ def test_sync_counts_each_request_once(
 ):
     cache, manager, ipc, _, context = sync
     manager.conf.last_updated_at = 1 if config_loaded else -1
-    deliver = ipc.send_message_async.side_effect
+    deliver = ipc.send_message.side_effect
     cache.stats.increment_total_hits()
     post_response(200)
 
@@ -513,9 +513,9 @@ def test_sync_counts_each_request_once(
             post_response(200)
         return response
 
-    ipc.send_message_async.side_effect = first_sync
+    ipc.send_message.side_effect = first_sync
     cache.flush()
-    ipc.send_message_async.side_effect = deliver
+    ipc.send_message.side_effect = deliver
     cache.flush()
     cache.flush()
 
@@ -551,16 +551,16 @@ def test_sync_merges_optional_fields_without_reusing_previous_heartbeat_schema(s
 
 def test_overlapping_syncs_do_not_replay_hits(sync):
     cache, manager, ipc, _, _ = sync
-    deliver = ipc.send_message_async.side_effect
+    deliver = ipc.send_message.side_effect
     post_response(200)
 
     def first_sync(message):
-        ipc.send_message_async.side_effect = deliver
+        ipc.send_message.side_effect = deliver
         post_response(200)
         cache.flush()
         return deliver(message)
 
-    ipc.send_message_async.side_effect = first_sync
+    ipc.send_message.side_effect = first_sync
     cache.flush()
     assert manager.routes.get({"method": "POST", "route": "/test"})["hits"] == 2
     assert cache.routes.get_routes_with_hits() == {}
@@ -572,7 +572,7 @@ def test_telemetry_does_not_change_config(sync):
     cache.stats.increment_total_hits()
     cache.flush()
     assert manager.statistics.get_record()["requests"]["total"] == 1
-    assert "config_revision" not in ipc.send_message_async.call_args.args[0].request
+    assert "config_revision" not in ipc.send_message.call_args.args[0].request
     assert cache.config.revision == -1
 
 
@@ -621,7 +621,7 @@ def test_sampling_reset_preserves_requests_collected_during_sync(
     cache.apply_config(manager.conf.to_dict())
     with test_utils.patch_time(time_ms=31_000):
         manager.send_heartbeat()
-    deliver = ipc.send_message_async.side_effect
+    deliver = ipc.send_message.side_effect
 
     def request_during_sync(message):
         response = deliver(message)
@@ -631,7 +631,7 @@ def test_sampling_reset_preserves_requests_collected_during_sync(
         cache.apply_config(manager.conf.to_dict())
         return response
 
-    ipc.send_message_async.side_effect = request_during_sync
+    ipc.send_message.side_effect = request_during_sync
     cache.stats.increment_total_hits()
     cache.flush()
     metadata = {"method": "POST", "route": concurrent_path}
@@ -641,7 +641,7 @@ def test_sampling_reset_preserves_requests_collected_during_sync(
     assert pending["apispec"]["body"]["schema"]["properties"] == {
         "during": {"type": "string"}
     }
-    ipc.send_message_async.side_effect = deliver
+    ipc.send_message.side_effect = deliver
     cache.flush()
     reported = manager.routes.get(metadata)
     assert reported["hits"] == requests_during_sync
@@ -652,8 +652,8 @@ def test_sampling_reset_preserves_requests_collected_during_sync(
 
 
 @patch("aikido_zen.background_process.ipc.IPCClient.get")
-def test_flush_preserves_increments_during_enqueue(mock_get_ipc, thread_cache):
-    send = mock_get_ipc.return_value.send_message_async
+def test_flush_preserves_increments_during_send(mock_get_ipc, thread_cache):
+    send = mock_get_ipc.return_value.send_message
 
     thread_cache.stats.increment_total_hits()
     thread_cache.stats.increment_total_hits()
@@ -683,7 +683,7 @@ def test_flush_drops_failed_batch_and_preserves_new_increments(
         thread_cache.stats.on_detected_attack_wave(blocked=False)
         return {"success": False}
 
-    mock_ipc.send_message_async.side_effect = fail_after_concurrent_increment
+    mock_ipc.send_message.side_effect = fail_after_concurrent_increment
 
     thread_cache.flush()
 
@@ -700,6 +700,6 @@ def test_flush_sends_packages_without_requests(sync):
     cache, _, ipc, _, _ = sync
     PackagesStore.add_package("background-package", "1.0")
     cache.flush()
-    batch = ipc.send_message_async.call_args.args[0].request
+    batch = ipc.send_message.call_args.args[0].request
     assert batch["packages"][0]["name"] == "background-package"
     assert batch["stats"]["requests"]["total"] == 0
