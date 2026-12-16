@@ -84,7 +84,7 @@ class ThreadCache:
             return
         payload["stats"] = self.stats.get_record()
         self._clear_synced_deltas()
-        ipc.send_message_async(sync_data.generate(payload))
+        ipc.send_message(sync_data.generate(payload))
 
     def apply_config(self, data):
         config = ServiceConfig.from_dict(data)

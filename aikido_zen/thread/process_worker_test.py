@@ -45,28 +45,40 @@ def test_subscriber_reconnects_after_disconnect_and_applies_pushed_config():
     assert cache.is_user_blocked("user")
 
 
-def test_settings_are_applied_immediately_without_postponing_telemetry():
-    cache, conn = Mock(), Mock()
+def test_settings_are_applied_immediately_without_postponing_telemetry(monkeypatch):
+    ipc, conn = Mock(), Mock()
+    monkeypatch.setattr(IPCClient, "_instance", ipc)
+    cache = thread_cache.ThreadCache()
+    cache.stats.increment_total_hits()
     interval = process_worker.TELEMETRY_INTERVAL_SECONDS
     conn.poll.side_effect = [True, False, True, EOFError()]
-    cache.flush.side_effect = OSError("telemetry unavailable")
+
+    def reject_flush(task):
+        assert cache.config.revision == 1
+        return {"success": False, "error": "queue_full"}
+
+    ipc.enqueue.side_effect = reject_flush
     with patch.object(process_worker, "time") as clock:
         clock.monotonic.return_value = 0
 
         def receive_update():
             clock.monotonic.return_value += 1
-            return json.dumps({"revision": conn.recv_bytes.call_count})
+            return json.dumps(
+                {**cache.config.to_dict(), "revision": conn.recv_bytes.call_count}
+            )
 
         conn.recv_bytes.side_effect = receive_update
         with pytest.raises(EOFError):
-            process_worker._receive_updates(conn, cache, threading.Event())
+            process_worker._receive_updates(conn, ipc, cache, threading.Event())
 
     assert conn.poll.call_args_list[:2] == [call(interval), call(interval - 1)]
-    assert cache.method_calls == [
-        call.apply_config({"revision": 1}),
-        call.flush(),
-        call.apply_config({"revision": 2}),
-    ]
+    ipc.enqueue.assert_called_once_with(cache.flush)
+    assert cache.config.revision == 2
+    ipc.send_message.assert_not_called()
+
+    cache.stats.increment_total_hits()
+    cache.flush()
+    assert ipc.send_message.call_args.args[0].request["stats"]["requests"]["total"] == 2
 
 
 def test_async_flush_delivers_large_batch_after_receiver_stall(monkeypatch):
@@ -89,7 +101,7 @@ def test_async_flush_delivers_large_batch_after_receiver_stall(monkeypatch):
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         listener.settimeout(2)
-        IPCClient(listener.getsockname(), b"fixture")
+        ipc = IPCClient(listener.getsockname(), b"fixture")
 
         def receive():
             try:
@@ -104,7 +116,7 @@ def test_async_flush_delivers_large_batch_after_receiver_stall(monkeypatch):
 
         server = threading.Thread(target=receive, daemon=True)
         server.start()
-        cache.flush()
+        ipc.enqueue(cache.flush)
         server.join(5)
         assert not server.is_alive()
         assert not errors

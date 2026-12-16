@@ -97,15 +97,15 @@ class Statistics:
         self.operations.update(record.get("operations", {}))
 
     def empty(self):
-        return not (
-            self.total_hits
-            or self.rate_limited_hits
-            or self.attacks_detected
-            or self.attack_waves_detected
-            or self.operations
-            or self.ip_addresses_breakdown
-            or self.user_agents_breakdown
-        )
+        if self.total_hits > 0 or self.rate_limited_hits > 0:
+            return False
+        if self.attacks_detected > 0:
+            return False
+        if self.attack_waves_detected > 0:
+            return False
+        if len(self.operations) > 0:
+            return False
+        return True
 
 
 def count_matches(breakdown, keys):

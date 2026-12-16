@@ -17,15 +17,14 @@ def subscribe_to_config(ipc, cache, ready):
                 conn.send_bytes(
                     json.dumps((subscribe_config.IDENTIFIER, None)).encode()
                 )
-                _receive_updates(conn, cache, ready)
+                _receive_updates(conn, ipc, cache, ready)
         except Exception as error:
             ready.set()
             logger.debug("Config subscription disconnected: %s", error)
             time.sleep(1)
 
 
-def _receive_updates(conn, cache, ready):
-    """Wait for pushed settings until the next telemetry batch is due."""
+def _receive_updates(conn, ipc, cache, ready):
     next_flush = time.monotonic() + TELEMETRY_INTERVAL_SECONDS
     while True:
         remaining = next_flush - time.monotonic()
@@ -36,8 +35,5 @@ def _receive_updates(conn, cache, ready):
             ready.set()
             continue
 
-        try:
-            cache.flush()
-        except Exception as error:
-            logger.debug("Failed to flush telemetry: %s", error)
+        ipc.enqueue(cache.flush)
         next_flush = time.monotonic() + TELEMETRY_INTERVAL_SECONDS

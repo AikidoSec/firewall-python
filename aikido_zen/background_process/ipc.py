@@ -2,6 +2,7 @@ import json
 import os
 import threading
 import time
+from functools import partial
 from queue import Full, Queue
 
 from aikido_zen.background_process.socket_connection import open_connection
@@ -37,6 +38,9 @@ class IPCClient:
 
     def send_message_async(self, message: Payload):
         """Return local queue acceptance; delivery and its reply run on the worker."""
+        return self.enqueue(partial(self.send_message, message))
+
+    def enqueue(self, task):
         if not self.key:
             return {"success": False, "error": "invalid_key"}
         # pylint: disable=protected-access # The alias accesses our own shared class state.
@@ -67,7 +71,7 @@ class IPCClient:
                     shared._thread = thread
                 pending = shared._queue
 
-            pending.put_nowait((self.send_message, message))
+            pending.put_nowait(task)
             return {"success": True, "queued": True}
         except Full:
             if not shared._warned_full:
@@ -101,14 +105,14 @@ class IPCClient:
     @staticmethod
     def _send_events(pending):
         while True:
-            item = pending.get()
+            task = pending.get()
             try:
-                if item is None:
+                if task is None:
                     return
-                item[0](item[1])
+                task()
             except Exception as error:
                 logger.debug("Exception occurred in event delivery: %s", error)
             finally:
                 # The idle worker must not retain the last request it sent.
-                del item
+                del task
                 pending.task_done()
