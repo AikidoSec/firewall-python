@@ -41,6 +41,7 @@ def run_around_tests():
 
 class MyMockComms:
     def __init__(self):
+        self.key = None
         self.firewall_lists = FirewallLists()
         self.conn_manager = MagicMock()
         self.conn_manager.firewall_lists = self.firewall_lists

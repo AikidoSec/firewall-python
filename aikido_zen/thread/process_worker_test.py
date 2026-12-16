@@ -2,7 +2,7 @@ import json
 import socket
 import threading
 from multiprocessing.connection import Connection
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 import pytest
 
@@ -11,61 +11,65 @@ from aikido_zen.background_process.ipc import IPCClient
 from aikido_zen.background_process.cloud_connection_manager import (
     CloudConnectionManager,
 )
-from aikido_zen.background_process.commands import sync_data
+from aikido_zen.background_process.commands import (
+    process_incoming_command,
+    subscribe_config,
+)
 from aikido_zen.background_process.routes import Routes
 import aikido_zen.thread.process_worker as process_worker
 import aikido_zen.thread.thread_cache as thread_cache
 
 
-def sleeps_over(iterations, config_loaded=False, clock_step=0):
-    """Runs the worker loop and returns the sleep it chose on each pass"""
-    slept = []
+def test_subscriber_reconnects_after_disconnect_and_applies_pushed_config():
+    cache = thread_cache.ThreadCache()
+    manager = CloudConnectionManager(False, MagicMock(), "test-token", None)
+    manager.update_service_config({"success": True, "blockedUserIds": ["user"]})
+    ready = threading.Event()
+    ipc = Mock()
+    first, second = MagicMock(), MagicMock()
+    first.recv_bytes.side_effect = [b"null", EOFError()]
+    second.recv_bytes.side_effect = [json.dumps(manager.conf.to_dict()), EOFError()]
 
-    def stop_eventually(seconds):
-        slept.append(seconds)
-        if len(slept) >= iterations:
-            raise KeyboardInterrupt
+    with patch.object(IPCClient, "get", side_effect=[ipc, ipc, None]), patch.object(
+        process_worker, "Client"
+    ) as client, patch.object(process_worker.time, "sleep") as retry:
+        client.return_value.__enter__.side_effect = [first, second]
+        process_worker.subscribe_to_config(ipc, cache, ready)
 
-    thread_cache.global_thread_cache.reset()
-    if config_loaded:
-        thread_cache.global_thread_cache.config.last_updated_at = 1
-
-    clock = [0.0]
-
-    def fake_monotonic():
-        clock[0] += clock_step
-        return clock[0]
-
-    with patch("aikido_zen.thread.thread_cache.renew"), patch(
-        "time.monotonic", side_effect=fake_monotonic
-    ), patch("time.sleep", side_effect=stop_eventually):
-        try:
-            process_worker.aikido_process_worker_thread()
-        except KeyboardInterrupt:
-            pass
-    return slept
+    for conn in (first, second):
+        conn.send_bytes.assert_called_once()
+        command, _ = json.loads(conn.send_bytes.call_args.args[0])
+        assert command == subscribe_config.IDENTIFIER
+    assert retry.call_count == 2
+    assert ready.is_set()
+    assert cache.is_user_blocked("user")
 
 
-def test_retries_quickly_while_waiting_for_the_first_config():
-    assert sleeps_over(3) == [process_worker.INITIAL_CONFIG_RETRY_SECONDS] * 3
+def test_settings_are_applied_immediately_without_postponing_telemetry():
+    cache, conn = Mock(), Mock()
+    interval = process_worker.TELEMETRY_INTERVAL_SECONDS
+    conn.poll.side_effect = [True, False, True, EOFError()]
+    cache.flush.side_effect = OSError("telemetry unavailable")
+    with patch.object(process_worker, "time") as clock:
+        clock.monotonic.return_value = 0
+
+        def receive_update():
+            clock.monotonic.return_value += 1
+            return json.dumps({"revision": conn.recv_bytes.call_count})
+
+        conn.recv_bytes.side_effect = receive_update
+        with pytest.raises(EOFError):
+            process_worker._receive_updates(conn, cache, threading.Event())
+
+    assert conn.poll.call_args_list[:2] == [call(interval), call(interval - 1)]
+    assert cache.method_calls == [
+        call.apply_config({"revision": 1}),
+        call.flush(),
+        call.apply_config({"revision": 2}),
+    ]
 
 
-def test_uses_the_normal_interval_once_the_config_arrived():
-    assert (
-        sleeps_over(2, config_loaded=True)
-        == [process_worker.RENEW_CACHE_EVERY_X_SEC] * 2
-    )
-
-
-def test_stops_retrying_quickly_when_the_config_never_arrives():
-    sleeps = sleeps_over(
-        2, clock_step=process_worker.INITIAL_CONFIG_RETRY_WINDOW_SECONDS
-    )
-
-    assert sleeps == [process_worker.RENEW_CACHE_EVERY_X_SEC] * 2
-
-
-def test_periodic_sync_delivers_large_batch_after_receiver_stall(monkeypatch):
+def test_async_flush_delivers_large_batch_after_receiver_stall(monkeypatch):
     cache = thread_cache.ThreadCache()
     for index in range(1000):
         metadata = {"method": "POST", "route": f"/api/resource/{index}/update"}
@@ -77,10 +81,7 @@ def test_periodic_sync_delivers_large_batch_after_receiver_stall(monkeypatch):
         )
     manager = CloudConnectionManager(False, MagicMock(), "test-token", None)
     manager.routes = Routes(1000)
-    manager.conf.last_updated_at = 1
-    manager.conf.revision = 0
     errors = []
-    monkeypatch.setattr(thread_cache, "global_thread_cache", cache)
     monkeypatch.setattr(IPCClient, "_instance", None)
 
     with socket.socket() as listener:
@@ -95,29 +96,21 @@ def test_periodic_sync_delivers_large_batch_after_receiver_stall(monkeypatch):
                 peer, _ = listener.accept()
                 with peer, Connection(peer.dup().detach()) as connection:
                     threading.Event().wait(0.3)
-                    action, payload = json.loads(connection.recv_bytes())
-                    assert action == "SYNC_DATA"
-                    response = sync_data.process(manager, payload, None)
-                    connection.send_bytes(json.dumps(response).encode())
+                    request = json.loads(connection.recv_bytes())
+                    assert request[0] == "SYNC_DATA"
+                    process_incoming_command(manager, request, connection, None)
             except (OSError, EOFError, AssertionError) as error:
                 errors.append(error)
 
         server = threading.Thread(target=receive, daemon=True)
         server.start()
-        try:
-            with patch.object(
-                process_worker.time, "sleep", side_effect=KeyboardInterrupt
-            ):
-                with pytest.raises(KeyboardInterrupt):
-                    process_worker.aikido_process_worker_thread()
-            assert cache.config.revision == 0
-            assert manager.statistics.get_record()["requests"]["total"] == 1000
-            assert sum(route["hits"] for route in manager.routes) == 1000
-            assert all(
-                len(route["apispec"]["body"]["schema"]["properties"]) == 50
-                for route in manager.routes
-            )
-        finally:
-            server.join(2)
+        cache.flush()
+        server.join(5)
         assert not server.is_alive()
         assert not errors
+        assert manager.statistics.get_record()["requests"]["total"] == 1000
+        assert sum(route["hits"] for route in manager.routes) == 1000
+        assert all(
+            len(route["apispec"]["body"]["schema"]["properties"]) == 50
+            for route in manager.routes
+        )

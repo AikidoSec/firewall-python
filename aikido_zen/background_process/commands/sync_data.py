@@ -9,10 +9,7 @@ def generate(request, timeout_in_sec=5) -> Payload:
 
 
 def process(connection_manager, request, queue):
-    """
-    Application -> Background process: Routes, Hostnames, Users, Stats & middleware installed.
-    Background process -> Application: Config, only when the revision has changed.
-    """
+    """Collect telemetry from a worker for the next heartbeat."""
 
     # Sync routes
     routes = connection_manager.routes
@@ -54,9 +51,4 @@ def process(connection_manager, request, queue):
     # Sync packages
     PackagesStore.import_list(request.get("packages", []))
 
-    if (
-        connection_manager.conf.last_updated_at > 0
-        and request.get("config_revision") != connection_manager.conf.revision
-    ):
-        return {"config": connection_manager.conf.to_dict()}
     return {}

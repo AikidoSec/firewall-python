@@ -9,12 +9,10 @@ from aikido_zen.api_discovery.get_api_info import get_api_info
 from aikido_zen.background_process.cloud_connection_manager import (
     CloudConnectionManager,
 )
-from aikido_zen.background_process.cloud_connection_manager.on_start import on_start
 from aikido_zen.background_process.commands import sync_data
 from aikido_zen.background_process.routes import Routes
 from aikido_zen.sources.functions.request_handler import post_response
-from . import process_worker_loader
-from .thread_cache import ThreadCache, get_cache
+from .thread_cache import ThreadCache, global_thread_cache
 from .. import set_user
 from ..background_process.packages import PackagesStore
 from ..background_process.service_config import ServiceConfig
@@ -37,9 +35,8 @@ def thread_cache():
 def run_around_tests():
     test_utils.generate_and_set_context()
     yield
-    # Make sure to reset thread cache after every test so it does not
-    # interfere with other tests
-    get_cache().reset()
+    # get_cache() would start a real worker during teardown.
+    global_thread_cache.reset()
     current_context.set(None)
 
 
@@ -53,10 +50,9 @@ def sync(monkeypatch):
     context.route, context.method, context.remote_address = "/test", "POST", "1.2.3.4"
     token = current_context.set(context)
     ipc = MagicMock()
-    ipc.send_message.side_effect = lambda message: {
-        "success": True,
-        "data": over_ipc(sync_data.process(manager, over_ipc(message.request), None)),
-    }
+    ipc.send_message_async.side_effect = lambda message: sync_data.process(
+        manager, over_ipc(message.request), None
+    )
     generate_schema = MagicMock(wraps=get_api_info)
     monkeypatch.setattr("aikido_zen.background_process.ipc.IPCClient.get", lambda: ipc)
     monkeypatch.setattr(
@@ -121,7 +117,7 @@ def test_reset(thread_cache: ThreadCache):
     }
 
 
-def test_renew_preserves_route_added_during_copy(thread_cache):
+def test_flush_preserves_route_added_during_copy(thread_cache):
     for path in ("/first", "/second"):
         thread_cache.routes.increment_route({"method": "GET", "route": path})
 
@@ -134,12 +130,8 @@ def test_renew_preserves_route_added_during_copy(thread_cache):
         thread_cache.routes.routes["GET:/first"]
     )
     outgoing = thread_cache.routes.get_routes_with_hits()
-    with patch("aikido_zen.background_process.ipc.IPCClient.get") as get_ipc:
-        get_ipc.return_value.send_message.return_value = {
-            "success": True,
-            "data": {},
-        }
-        thread_cache.renew()
+    with patch("aikido_zen.background_process.ipc.IPCClient.get"):
+        thread_cache.flush()
 
     assert set(thread_cache.routes.get_routes_with_hits()) == {"GET:/new"}
     assert thread_cache.routes.routes["GET:/new"]["hits_delta_since_sync"] == 1
@@ -158,10 +150,10 @@ def test_increment_total_hits(thread_cache):
     assert thread_cache.stats.get_record()["requests"]["total"] == 2
 
 
-def test_renew_with_no_ipc(thread_cache: ThreadCache):
-    """Test that renew does not proceed if there are no communications available."""
+def test_flush_with_no_ipc(thread_cache: ThreadCache):
+    """Test that flush does not proceed if there are no communications available."""
     with patch("aikido_zen.background_process.ipc.IPCClient.get", return_value=None):
-        thread_cache.renew()
+        thread_cache.flush()
         assert isinstance(thread_cache.config.bypassed_ips, IPMatcher)
         assert thread_cache.get_endpoints() == []
         assert thread_cache.config.blocked_uids == set()
@@ -174,123 +166,11 @@ def test_renew_with_no_ipc(thread_cache: ThreadCache):
         }
 
 
-@patch.object(process_worker_loader.thread_cache, "renew")
-@patch.object(
-    process_worker_loader.thread_cache, "is_config_loaded", return_value=False
-)
-@patch.object(process_worker_loader.threading, "Thread")
-@patch.object(process_worker_loader.threading, "enumerate", return_value=[])
-@patch.object(process_worker_loader, "get_current_context", return_value=object())
-def test_load_worker_renews_cache_before_starting_thread(
-    _mock_context,
-    _mock_enumerate,
-    mock_thread_type,
-    _mock_is_config_loaded,
-    mock_renew,
-):
-    call_order = []
-    thread = mock_thread_type.return_value
-    thread.start.side_effect = lambda: call_order.append("start")
-    mock_renew.side_effect = lambda: call_order.append("renew")
-
-    process_worker_loader.load_worker()
-
-    assert call_order == ["renew", "start"]
-    assert thread.daemon is True
-
-
-@patch.object(process_worker_loader.thread_cache, "renew")
-@patch.object(process_worker_loader.thread_cache, "is_config_loaded", return_value=True)
-@patch.object(process_worker_loader.threading, "Thread")
-@patch.object(process_worker_loader.threading, "enumerate")
-@patch.object(process_worker_loader, "get_current_context", return_value=object())
-def test_load_worker_does_not_initialize_when_worker_is_running(
-    _mock_context,
-    mock_enumerate,
-    mock_thread_type,
-    _mock_is_config_loaded,
-    mock_renew,
-):
-    worker = MagicMock()
-    worker.name = "aikido-process-worker-" + str(
-        process_worker_loader.multiprocessing.current_process().pid
-    )
-    mock_enumerate.return_value = [worker]
-
-    process_worker_loader.load_worker()
-
-    mock_renew.assert_not_called()
-    mock_thread_type.assert_not_called()
-
-
-@patch.object(process_worker_loader.thread_cache, "renew")
-@patch.object(
-    process_worker_loader.thread_cache, "is_config_loaded", return_value=False
-)
-@patch.object(process_worker_loader.threading, "Thread")
-@patch.object(process_worker_loader.threading, "enumerate")
-@patch.object(process_worker_loader, "get_current_context", return_value=object())
-def test_load_worker_does_not_sync_when_worker_is_already_running(
-    _mock_context,
-    mock_enumerate,
-    mock_thread_type,
-    _mock_is_config_loaded,
-    mock_renew,
-):
-    worker = MagicMock()
-    worker.name = "aikido-process-worker-" + str(
-        process_worker_loader.multiprocessing.current_process().pid
-    )
-    mock_enumerate.return_value = [worker]
-
-    process_worker_loader.load_worker()
-
-    mock_renew.assert_not_called()
-    mock_thread_type.assert_not_called()
-
-
-@patch.object(process_worker_loader.logger, "warning")
-@patch.object(process_worker_loader.thread_cache, "renew")
-@patch.object(
-    process_worker_loader.thread_cache, "is_config_loaded", return_value=False
-)
-@patch.object(process_worker_loader.threading, "Thread")
-@patch.object(process_worker_loader.threading, "enumerate", return_value=[])
-@patch.object(process_worker_loader, "get_current_context", return_value=object())
-def test_load_worker_starts_thread_when_cache_renewal_fails(
-    _mock_context,
-    _mock_enumerate,
-    mock_thread_type,
-    _mock_is_config_loaded,
-    mock_renew,
-    mock_warning,
-):
-    error = RuntimeError("sync failed")
-    mock_renew.side_effect = error
-
-    process_worker_loader.load_worker()
-
-    mock_thread_type.return_value.start.assert_called_once_with()
-    mock_warning.assert_called_once_with(
-        "An error occurred during data synchronization: %s", error
-    )
-
-
-@patch("aikido_zen.background_process.ipc.IPCClient.get")
-def test_renew_with_invalid_response(mock_get_ipc, thread_cache: ThreadCache):
-    """Test that renew handles an invalid response gracefully."""
-    mock_get_ipc.return_value = MagicMock()
-    mock_get_ipc.return_value.send_message.return_value = {
-        "success": True,
-        "data": {
-            "config": "not_a_service_config",  # Invalid type
-        },
-    }
-
-    thread_cache.renew()
-    assert isinstance(thread_cache.config.bypassed_ips, IPMatcher)
-    assert thread_cache.get_endpoints() == []
-    assert thread_cache.config.blocked_uids == set()
+def test_invalid_config_preserves_the_previous_snapshot(thread_cache):
+    current = thread_cache.config
+    with pytest.raises(KeyError):
+        thread_cache.apply_config({"revision": 2})
+    assert thread_cache.config is current
 
 
 def test_is_bypassed_ip_case_insensitivity(thread_cache: ThreadCache):
@@ -319,34 +199,25 @@ def test_increment_stats_thread_safety(thread_cache):
     )  # 10 threads incrementing 100 times
 
 
-@patch("aikido_zen.background_process.ipc.IPCClient.get")
-def test_renew_updates_config(mock_get_ipc, thread_cache: ThreadCache):
-    mock_get_ipc.return_value = MagicMock()
-    mock_get_ipc.return_value.send_message.return_value = {
-        "success": True,
-        "data": {
-            "config": ServiceConfig(
-                endpoints=[
-                    {
-                        "graphql": False,
-                        "method": "POST",
-                        "route": "/v2",
-                        "rate_limiting": {
-                            "enabled": False,
-                        },
-                        "force_protection_off": False,
-                    }
-                ],
-                bypassed_ips=["192.168.1.1"],
-                blocked_uids={"user123"},
-                last_updated_at=-1,
-                received_any_stats=True,
-            ).to_dict(),
-        },
-    }
-
-    # First renewal
-    thread_cache.renew()
+def test_apply_config(thread_cache: ThreadCache):
+    config = ServiceConfig(
+        endpoints=[
+            {
+                "graphql": False,
+                "method": "POST",
+                "route": "/v2",
+                "rate_limiting": {
+                    "enabled": False,
+                },
+                "force_protection_off": False,
+            }
+        ],
+        bypassed_ips=["192.168.1.1"],
+        blocked_uids={"user123"},
+        last_updated_at=-1,
+        received_any_stats=True,
+    )
+    thread_cache.apply_config(config.to_dict())
     assert thread_cache.is_bypassed_ip("192.168.1.1")
     assert thread_cache.get_endpoints() == [
         {
@@ -363,7 +234,7 @@ def test_renew_updates_config(mock_get_ipc, thread_cache: ThreadCache):
 
 
 @patch("aikido_zen.background_process.ipc.IPCClient.get")
-def test_renew_called_with_correct_args(mock_get_ipc, thread_cache: ThreadCache):
+def test_flush_called_with_correct_args(mock_get_ipc, thread_cache: ThreadCache):
     mock_ipc = MagicMock()
     mock_get_ipc.return_value = mock_ipc
 
@@ -382,12 +253,12 @@ def test_renew_called_with_correct_args(mock_get_ipc, thread_cache: ThreadCache)
     thread_cache.ai_stats.on_ai_call("openai", "gpt-4o2", 232, 932)
     thread_cache.ai_stats.on_ai_call("openai", "gpt-4o3", 8223, 173)
 
-    # Call renew
+    # Flush the batch
     with test_utils.patch_time(time_ms=-1):
         PackagesStore.add_package("test-package-4", "4.3.0")
         PackagesStore.clear()
         PackagesStore.add_package("test-package-1", "4.3.0")
-        thread_cache.renew()
+        thread_cache.flush()
 
     assert thread_cache.ai_stats.empty()
     assert PackagesStore.get_package("test-package-1") == {
@@ -398,12 +269,11 @@ def test_renew_called_with_correct_args(mock_get_ipc, thread_cache: ThreadCache)
     }
     assert PackagesStore.export() == []
 
-    mock_ipc.send_message.assert_called_once()
-    (message,) = mock_ipc.send_message.call_args.args
+    mock_ipc.send_message_async.assert_called_once()
+    (message,) = mock_ipc.send_message_async.call_args.args
     assert message.identifier == "SYNC_DATA"
     assert message.timeout_in_sec == 5
     assert message.request == {
-        "config_revision": -1,
         "current_routes": {
             "GET:/test": {
                 "method": "GET",
@@ -486,14 +356,13 @@ def test_sync_data_for_users(mock_get_ipc, thread_cache: ThreadCache):
             set_user({"id": "567", "name": "test"})
 
     with test_utils.patch_time(time_ms=-1):
-        thread_cache.renew()
+        thread_cache.flush()
 
-    mock_ipc.send_message.assert_called_once()
-    (message,) = mock_ipc.send_message.call_args.args
+    mock_ipc.send_message_async.assert_called_once()
+    (message,) = mock_ipc.send_message_async.call_args.args
     assert message.identifier == "SYNC_DATA"
     assert message.timeout_in_sec == 5
     assert message.request == {
-        "config_revision": -1,
         "current_routes": {},
         "stats": {
             "startedAt": -1,
@@ -532,41 +401,31 @@ def test_sync_data_for_users(mock_get_ipc, thread_cache: ThreadCache):
     }
 
 
-@patch("aikido_zen.background_process.ipc.IPCClient.get")
-def test_renew_called_with_empty_routes(mock_get_ipc, thread_cache: ThreadCache):
-    mock_ipc = MagicMock()
-    mock_get_ipc.return_value = mock_ipc
+def test_empty_batch_skips_ipc_even_with_known_routes(sync):
+    cache, _, ipc, _, _ = sync
+    cache.routes.initialize_route({"method": "GET", "route": "/test"})
+    cache.flush()
+    ipc.send_message_async.assert_not_called()
 
-    with test_utils.patch_time(time_ms=-1):
-        thread_cache.renew()
 
-    mock_ipc.send_message.assert_called_once()
-    (message,) = mock_ipc.send_message.call_args.args
-    assert message.identifier == "SYNC_DATA"
-    assert message.timeout_in_sec == 5
-    assert message.request == {
-        "config_revision": -1,
-        "current_routes": {},
-        "stats": {
-            "startedAt": -1,
-            "endedAt": -1,
-            "requests": {
-                "total": 0,
-                "rateLimited": 0,
-                "aborted": 0,
-                "attacksDetected": {"total": 0, "blocked": 0},
-                "attackWaves": {"total": 0, "blocked": 0},
-            },
-            "operations": {},
-            "userAgents": {"breakdown": {}},
-            "ipAddresses": {"breakdown": {}},
-        },
-        "middleware_installed": False,
-        "hostnames": [],
-        "users": [],
-        "ai_stats": [],
-        "packages": [],
-    }
+def test_flush_batches_requests_and_skips_the_next_idle_interval(sync):
+    cache, manager, ipc, _, _ = sync
+    for _ in range(20):
+        cache.stats.increment_total_hits()
+        post_response(200)
+    ipc.send_message_async.assert_not_called()
+    cache.flush()
+    cache.flush()
+    ipc.send_message_async.assert_called_once()
+    assert manager.statistics.total_hits == 20
+    assert sum(route["hits"] for route in manager.routes) == 20
+
+
+def test_flush_sends_rate_limit_stats_without_a_route(sync):
+    cache, manager, _, _, _ = sync
+    cache.stats.on_rate_limit()
+    cache.flush()
+    assert manager.statistics.rate_limited_hits == 1
 
 
 def test_sync_includes_updates_to_routes_already_in_payload(sync):
@@ -583,7 +442,7 @@ def test_sync_includes_updates_to_routes_already_in_payload(sync):
     with patch.object(
         cache.routes, "get_routes_with_hits", side_effect=request_after_collection
     ):
-        cache.renew()
+        cache.flush()
 
     metadata = {"method": "POST", "route": "/test"}
     reported = manager.routes.get(metadata)
@@ -594,7 +453,7 @@ def test_sync_includes_updates_to_routes_already_in_payload(sync):
     }
     assert cache.routes.get_routes_with_hits() == {}
 
-    cache.renew()
+    cache.flush()
     assert manager.routes.get(metadata)["hits"] == 2
 
 
@@ -614,7 +473,7 @@ def test_sync_preserves_requests_for_routes_not_in_payload(sync, concurrent_path
     with patch.object(
         cache.routes, "get_routes_with_hits", side_effect=request_after_collection
     ):
-        cache.renew()
+        cache.flush()
 
     metadata = {"method": "POST", "route": concurrent_path}
     pending = cache.routes.get(metadata)
@@ -625,8 +484,8 @@ def test_sync_preserves_requests_for_routes_not_in_payload(sync, concurrent_path
     assert original["hits"] == 1
     assert "name" in original["apispec"]["body"]["schema"]["properties"]
 
-    cache.renew()
-    cache.renew()
+    cache.flush()
+    cache.flush()
     reported = manager.routes.get(metadata)
     assert reported["hits"] == 1
     assert "during" in reported["apispec"]["body"]["schema"]["properties"]
@@ -642,7 +501,7 @@ def test_sync_counts_each_request_once(
 ):
     cache, manager, ipc, _, context = sync
     manager.conf.last_updated_at = 1 if config_loaded else -1
-    deliver = ipc.send_message.side_effect
+    deliver = ipc.send_message_async.side_effect
     cache.stats.increment_total_hits()
     post_response(200)
 
@@ -654,11 +513,11 @@ def test_sync_counts_each_request_once(
             post_response(200)
         return response
 
-    ipc.send_message.side_effect = first_sync
-    cache.renew()
-    ipc.send_message.side_effect = deliver
-    cache.renew()
-    cache.renew()
+    ipc.send_message_async.side_effect = first_sync
+    cache.flush()
+    ipc.send_message_async.side_effect = deliver
+    cache.flush()
+    cache.flush()
 
     expected = int(not first_sync_fails) + int(concurrent_path is not None)
     assert sum(route["hits"] for route in manager.routes) == expected
@@ -678,7 +537,7 @@ def test_sync_merges_optional_fields_without_reusing_previous_heartbeat_schema(s
         ):
             context.body = body
             post_response(200)
-            cache.renew()
+            cache.flush()
 
         manager.send_heartbeat()
         report = manager.report_api_event.call_args.args[0]
@@ -692,125 +551,61 @@ def test_sync_merges_optional_fields_without_reusing_previous_heartbeat_schema(s
 
 def test_overlapping_syncs_do_not_replay_hits(sync):
     cache, manager, ipc, _, _ = sync
-    deliver = ipc.send_message.side_effect
+    deliver = ipc.send_message_async.side_effect
     post_response(200)
 
     def first_sync(message):
-        ipc.send_message.side_effect = deliver
+        ipc.send_message_async.side_effect = deliver
         post_response(200)
-        cache.renew()
+        cache.flush()
         return deliver(message)
 
-    ipc.send_message.side_effect = first_sync
-    cache.renew()
+    ipc.send_message_async.side_effect = first_sync
+    cache.flush()
     assert manager.routes.get({"method": "POST", "route": "/test"})["hits"] == 2
     assert cache.routes.get_routes_with_hits() == {}
 
 
-def test_config_is_sent_once_per_worker_per_cloud_response(sync):
+def test_telemetry_does_not_change_config(sync):
     cache, manager, ipc, _, _ = sync
-    workers = (cache, ThreadCache())
-    deliver = ipc.send_message.side_effect
-    replies = []
-
-    def record_reply(message):
-        response = deliver(message)
-        replies.append(response["data"])
-        return response
-
-    ipc.send_message.side_effect = record_reply
-    for _ in range(2):
-        manager.update_service_config({"success": True, "configUpdatedAt": 1})
-        for worker in workers:
-            worker.renew()
-            assert set(replies[-1]) == {"config"}
-            worker.stats.increment_total_hits()
-            worker.renew()
-            assert replies[-1] == {}
-    assert manager.statistics.get_record()["requests"]["total"] == 4
-
-
-def test_config_is_sent_once_it_arrives_after_failed_cloud_startup(sync):
-    cache, manager, _, _, _ = sync
-    manager.conf.last_updated_at = -1
-
-    on_start(manager)
-    assert manager.conf.revision == 0
-    cache.renew()
-    assert cache.config.revision == -1
-    assert cache.config.last_updated_at == -1
-
     manager.update_service_config({"success": True, "configUpdatedAt": 1})
-    cache.renew()
-    assert cache.config.revision == manager.conf.revision
-    assert cache.config.last_updated_at == 1
-    assert (
-        sync_data.process(manager, {"config_revision": cache.config.revision}, None)
-        == {}
-    )
-
-
-def test_config_is_retried_after_lost_reply(sync):
-    cache, manager, ipc, _, _ = sync
-    deliver = ipc.send_message.side_effect
-
-    def lose_reply(message):
-        assert "config" in deliver(message)["data"]
-        return {"success": False}
-
-    ipc.send_message.side_effect = lose_reply
-    cache.renew()
-    assert cache.config.last_updated_at == -1
-    ipc.send_message.side_effect = deliver
-    cache.renew()
-    assert cache.config.last_updated_at == manager.conf.last_updated_at
-    request = ipc.send_message.call_args.args[0].request
-    assert "config" in sync_data.process(manager, request, None)
-    cache.renew()
-    request = ipc.send_message.call_args.args[0].request
-    assert sync_data.process(manager, request, None) == {}
+    cache.stats.increment_total_hits()
+    cache.flush()
+    assert manager.statistics.get_record()["requests"]["total"] == 1
+    assert "config_revision" not in ipc.send_message_async.call_args.args[0].request
+    assert cache.config.revision == -1
 
 
 @pytest.mark.parametrize("config_loaded", [False, True])
 @pytest.mark.parametrize("report_succeeds", [False, True])
-@pytest.mark.parametrize("first_sync_fails", [False, True])
-def test_sampling_limit_resets_after_fresh_config(
-    sync, config_loaded, report_succeeds, first_sync_fails
-):
-    cache, manager, ipc, generate_schema, _ = sync
-    manager.conf.last_updated_at = 1 if config_loaded else -1
+def test_sampling_limit_resets_after_fresh_config(sync, config_loaded, report_succeeds):
+    cache, manager, _, generate_schema, _ = sync
     manager.report_api_event.return_value = {
         "success": report_succeeds,
         "configUpdatedAt": 1,
     }
     for _ in range(21):
         post_response(200)
-    cache.renew()
+    if config_loaded:
+        cache.apply_config(manager.conf.to_dict())
     for _ in range(20):
         post_response(200)
-        cache.renew()
+        cache.flush()
     expected_samples = 40 if config_loaded else 20
     assert generate_schema.call_count == expected_samples
 
-    deliver = ipc.send_message.side_effect
     for heartbeat_at in (31_000, 131_000):
         with test_utils.patch_time(time_ms=heartbeat_at):
             manager.send_heartbeat()
         post_response(200)
         assert generate_schema.call_count == expected_samples
-        if first_sync_fails:
-            ipc.send_message.side_effect = None
-            ipc.send_message.return_value = {"success": False}
-            cache.renew()
-            post_response(200)
-            assert generate_schema.call_count == expected_samples
-            ipc.send_message.side_effect = deliver
-        cache.renew()
+        if report_succeeds:
+            cache.apply_config(manager.conf.to_dict())
         for _ in range(21):
             post_response(200)
         expected_samples += 20 if report_succeeds else 0
         assert generate_schema.call_count == expected_samples
-        cache.renew()
+        cache.flush()
 
 
 @pytest.mark.parametrize("concurrent_path", ["/test", "/new"])
@@ -822,20 +617,23 @@ def test_sampling_reset_preserves_requests_collected_during_sync(
     manager.report_api_event.return_value = {"success": True, "configUpdatedAt": 1}
     for _ in range(3):
         post_response(200)
-    cache.renew()
+    cache.flush()
+    cache.apply_config(manager.conf.to_dict())
     with test_utils.patch_time(time_ms=31_000):
         manager.send_heartbeat()
-    deliver = ipc.send_message.side_effect
+    deliver = ipc.send_message_async.side_effect
 
     def request_during_sync(message):
         response = deliver(message)
         context.route, context.body = concurrent_path, {"during": "sync"}
         for _ in range(requests_during_sync):
             post_response(200)
+        cache.apply_config(manager.conf.to_dict())
         return response
 
-    ipc.send_message.side_effect = request_during_sync
-    cache.renew()
+    ipc.send_message_async.side_effect = request_during_sync
+    cache.stats.increment_total_hits()
+    cache.flush()
     metadata = {"method": "POST", "route": concurrent_path}
     pending = cache.routes.get(metadata)
     assert pending["hits"] == 0
@@ -843,8 +641,8 @@ def test_sampling_reset_preserves_requests_collected_during_sync(
     assert pending["apispec"]["body"]["schema"]["properties"] == {
         "during": {"type": "string"}
     }
-    ipc.send_message.side_effect = deliver
-    cache.renew()
+    ipc.send_message_async.side_effect = deliver
+    cache.flush()
     reported = manager.routes.get(metadata)
     assert reported["hits"] == requests_during_sync
     assert reported["apispec"] == pending["apispec"]
@@ -853,36 +651,22 @@ def test_sampling_reset_preserves_requests_collected_during_sync(
     assert generate_schema.call_count == 3 + min(requests_during_sync, 20) + 20
 
 
-@pytest.mark.parametrize("response_data", [{}, {"config": None}])
 @patch("aikido_zen.background_process.ipc.IPCClient.get")
-def test_renew_preserves_increments_during_ipc(
-    mock_get_ipc, thread_cache: ThreadCache, response_data
-):
-    """Increments arriving during the IPC call survive on the response path -
-    the snapshot is sent, but the live counter keeps the concurrent increment."""
-    mock_ipc = MagicMock()
-    mock_get_ipc.return_value = mock_ipc
+def test_flush_preserves_increments_during_enqueue(mock_get_ipc, thread_cache):
+    send = mock_get_ipc.return_value.send_message_async
 
     thread_cache.stats.increment_total_hits()
     thread_cache.stats.increment_total_hits()
 
-    def simulate_concurrent_increment(*args, **kwargs):
-        thread_cache.stats.increment_total_hits()
-        return {"success": True, "data": response_data}
+    send.side_effect = lambda message: thread_cache.stats.increment_total_hits()
+    thread_cache.flush()
 
-    mock_ipc.send_message.side_effect = simulate_concurrent_increment
-
-    thread_cache.renew()
-
-    sent_total = mock_ipc.send_message.call_args.args[0].request["stats"]["requests"][
-        "total"
-    ]
-    assert sent_total == 2
+    assert send.call_args.args[0].request["stats"]["requests"]["total"] == 2
     assert thread_cache.stats.get_record()["requests"]["total"] == 1
 
 
 @patch("aikido_zen.background_process.ipc.IPCClient.get")
-def test_renew_drops_failed_batch_and_preserves_new_increments(
+def test_flush_drops_failed_batch_and_preserves_new_increments(
     mock_get_ipc, thread_cache: ThreadCache
 ):
     mock_ipc = MagicMock()
@@ -899,9 +683,9 @@ def test_renew_drops_failed_batch_and_preserves_new_increments(
         thread_cache.stats.on_detected_attack_wave(blocked=False)
         return {"success": False}
 
-    mock_ipc.send_message.side_effect = fail_after_concurrent_increment
+    mock_ipc.send_message_async.side_effect = fail_after_concurrent_increment
 
-    thread_cache.renew()
+    thread_cache.flush()
 
     assert thread_cache.stats.get_record()["requests"]["total"] == 1
     assert thread_cache.stats.get_record()["requests"]["attackWaves"] == {
@@ -912,41 +696,10 @@ def test_renew_drops_failed_batch_and_preserves_new_increments(
     assert thread_cache.ai_stats.get_stats() == []
 
 
-@patch("aikido_zen.background_process.ipc.IPCClient.get")
-def test_renew_called_with_no_requests(mock_get_ipc, thread_cache: ThreadCache):
-    mock_ipc = MagicMock()
-    mock_get_ipc.return_value = mock_ipc
-
-    # Setup initial state with a route but no requests
-    thread_cache.routes.initialize_route({"method": "GET", "route": "/test"})
-
-    with test_utils.patch_time(time_ms=-1):
-        thread_cache.renew()
-
-    mock_ipc.send_message.assert_called_once()
-    (message,) = mock_ipc.send_message.call_args.args
-    assert message.identifier == "SYNC_DATA"
-    assert message.timeout_in_sec == 5
-    assert message.request == {
-        "config_revision": -1,
-        "current_routes": {},
-        "stats": {
-            "startedAt": -1,
-            "endedAt": -1,
-            "requests": {
-                "total": 0,
-                "rateLimited": 0,
-                "aborted": 0,
-                "attacksDetected": {"total": 0, "blocked": 0},
-                "attackWaves": {"total": 0, "blocked": 0},
-            },
-            "operations": {},
-            "userAgents": {"breakdown": {}},
-            "ipAddresses": {"breakdown": {}},
-        },
-        "middleware_installed": False,
-        "hostnames": [],
-        "users": [],
-        "ai_stats": [],
-        "packages": [],
-    }
+def test_flush_sends_packages_without_requests(sync):
+    cache, _, ipc, _, _ = sync
+    PackagesStore.add_package("background-package", "1.0")
+    cache.flush()
+    batch = ipc.send_message_async.call_args.args[0].request
+    assert batch["packages"][0]["name"] == "background-package"
+    assert batch["stats"]["requests"]["total"] == 0

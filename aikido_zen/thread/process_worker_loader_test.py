@@ -1,142 +1,72 @@
 import threading
-from unittest.mock import MagicMock, patch
+from unittest.mock import Mock, patch
 
 import pytest
 
-import aikido_zen.thread.process_worker_loader as loader
-import aikido_zen.thread.thread_cache as thread_cache
-from aikido_zen.context import Context, current_context
+from aikido_zen.thread import process_worker_loader as loader
+from aikido_zen.thread.thread_cache import ThreadCache
 
 
-@pytest.fixture(autouse=True)
-def run_around_tests():
-    thread_cache.global_thread_cache.reset()
-    current_context.set(None)
-    yield
-    thread_cache.global_thread_cache.reset()
-    current_context.set(None)
+@pytest.fixture
+def startup(monkeypatch):
+    context = object()
+    monkeypatch.setattr(loader, "get_current_context", lambda: context)
+    monkeypatch.setattr(loader.IPCClient, "get", Mock(return_value=Mock()))
+    worker = Mock()
+    worker.is_alive.return_value = True
+    monkeypatch.setattr(threading, "Thread", Mock(return_value=worker))
+    ready = Mock()
+    monkeypatch.setattr(threading, "Event", lambda: ready)
+    return worker, ready
 
 
-def set_context():
-    wsgi_request = {
-        "REQUEST_METHOD": "GET",
-        "HTTP_USER_AGENT": "test-agent",
-        "wsgi.url_scheme": "http",
-        "HTTP_HOST": "localhost:8080",
-        "PATH_INFO": "/",
-        "QUERY_STRING": "",
-        "REMOTE_ADDR": "1.2.3.4",
-    }
-    Context(req=wsgi_request, body=None, source="flask").set_as_current_context()
+def test_first_request_waits_once_even_if_the_agent_is_unavailable(startup):
+    worker, ready = startup
+    ready.wait.return_value = False
+    cache = ThreadCache()
+    for _ in range(20):
+        loader.load_worker(cache)
+    worker.start.assert_called_once()
+    ready.wait.assert_called_once_with(timeout=5)
 
 
-def load_worker_times(n, renew=None):
-    """
-    Calls load_worker() n times and returns how often the startup sync ran.
-    A started thread joins the fake threading.enumerate(), the way a real one would,
-    since finding that thread is what makes the worker set-up run only once.
-    """
-    set_context()
-    running = []
-
-    def fake_thread(target=None, name=None, **_kwargs):
-        thread = MagicMock()
-        thread.name = name
-        thread.start.side_effect = lambda: running.append(thread)
-        return thread
-
-    renew = renew if renew is not None else MagicMock()
-    with patch("aikido_zen.thread.thread_cache.renew", renew), patch(
-        "threading.Thread", side_effect=fake_thread
-    ), patch("threading.enumerate", side_effect=lambda: list(running)):
-        for _ in range(n):
-            loader.load_worker()
-    return renew.call_count
+def test_forked_worker_resubscribes_without_waiting_for_new_settings(startup):
+    worker, ready = startup
+    cache = ThreadCache()
+    cache.config.last_updated_at = 1
+    cache.config_worker = Mock()
+    cache.config_worker.is_alive.return_value = False
+    loader.load_worker(cache)
+    worker.start.assert_called_once()
+    assert cache.config_worker is worker
+    ready.wait.assert_not_called()
 
 
-def test_startup_sync_runs_on_the_first_request():
-    renew = MagicMock()
-    assert load_worker_times(1, renew=renew) == 1
-    renew.assert_called_once_with()
+def test_no_worker_outside_requests(startup, monkeypatch):
+    worker, _ = startup
+    monkeypatch.setattr(loader, "get_current_context", lambda: None)
+    loader.load_worker(ThreadCache())
+    worker.start.assert_not_called()
 
 
-def test_startup_sync_is_attempted_only_once_per_process():
-    assert load_worker_times(50) == 1
+def test_startup_cannot_reenter_the_loader(startup, monkeypatch):
+    worker, _ = startup
+    context = loader.contextvars.ContextVar("request", default=None)
+    monkeypatch.setattr(loader, "get_current_context", context.get)
+    cache = ThreadCache()
+    worker.start.side_effect = lambda: loader.load_worker(cache)
+    with patch.object(loader, "_load_worker_lock") as lock:
+        lock.__enter__.side_effect = [None, AssertionError("recursive startup")]
+        context.set(object())
+        loader.load_worker(cache)
+    worker.start.assert_called_once()
 
 
-def test_startup_sync_is_skipped_once_the_config_is_loaded():
-    thread_cache.global_thread_cache.config.last_updated_at = 1
-
-    assert load_worker_times(10) == 0
-
-
-def test_load_worker_does_nothing_without_a_context():
-    with patch("aikido_zen.thread.thread_cache.renew") as renew, patch(
-        "threading.Thread"
-    ):
-        loader.load_worker()
-
-    assert renew.call_count == 0
-
-
-def test_load_worker_does_not_raise_when_the_sync_fails():
-    renew = MagicMock(side_effect=Exception("IPC down"))
-
-    assert load_worker_times(1, renew=renew) == 1
-
-
-def test_a_failed_sync_is_not_retried_on_the_request_path():
-    renew = MagicMock(side_effect=Exception("IPC down"))
-
-    assert load_worker_times(20, renew=renew) == 1
-
-
-def test_load_worker_called_again_during_the_startup_sync_does_not_deadlock():
-    renew = MagicMock(side_effect=loader.load_worker)
-
-    def first_request():
-        set_context()
-        loader.load_worker()
-
-    request = threading.Thread(target=first_request, daemon=True)
-    with patch.object(loader, "_load_worker_lock", threading.Lock()), patch(
-        "aikido_zen.thread.thread_cache.renew", renew
-    ), patch("threading.enumerate", return_value=[]), patch("threading.Thread"):
-        request.start()
-        request.join(timeout=5)
-
-    assert not request.is_alive()
-    assert renew.call_count == 1
-
-
-def test_failed_sync_logging_does_not_reenter_worker_startup():
-    renew = MagicMock(side_effect=Exception("IPC down"))
-
-    with patch.object(loader, "_load_worker_lock") as lock, patch.object(
-        loader.logger, "warning", side_effect=lambda *_args: loader.load_worker()
-    ) as warning:
-        lock.__enter__.side_effect = [
-            None,
-            AssertionError("recursive lock acquisition"),
-        ]
-
-        assert load_worker_times(1, renew=renew) == 1
-
-    lock.__enter__.assert_called_once()
-    warning.assert_called_once()
-
-
-def test_load_worker_can_retry_after_thread_start_fails():
-    set_context()
-    thread = MagicMock()
-    thread.start.side_effect = [RuntimeError("thread start failed"), None]
-
-    with patch.object(thread_cache, "renew"), patch.object(
-        loader.threading, "Thread", return_value=thread
-    ), patch.object(loader.threading, "enumerate", return_value=[]):
-        with pytest.raises(RuntimeError, match="thread start failed"):
-            loader.load_worker()
-
-        loader.load_worker()
-
-    assert thread.start.call_count == 2
+def test_load_worker_can_retry_after_thread_start_fails(startup):
+    worker, _ = startup
+    worker.start.side_effect = [RuntimeError("thread start failed"), None]
+    cache = ThreadCache()
+    with pytest.raises(RuntimeError, match="thread start failed"):
+        loader.load_worker(cache)
+    loader.load_worker(cache)
+    assert worker.start.call_count == 2

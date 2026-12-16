@@ -1,40 +1,39 @@
 import contextvars
-import multiprocessing
 import threading
 
+from aikido_zen.background_process.ipc import IPCClient
 from aikido_zen.context import get_current_context
-from aikido_zen.helpers.logging import logger
-from aikido_zen.thread import thread_cache
-from aikido_zen.thread.process_worker import aikido_process_worker_thread
+from aikido_zen.thread.process_worker import subscribe_to_config
 
 _load_worker_lock = threading.Lock()
 
 
-def load_worker():
-    """Start the cache synchronization thread on the first request in each process."""
+def load_worker(cache):
+    """Subscribe once per process, on the first request."""
     if get_current_context() is None:
-        return  # don't start a worker if it's not related to a request.
-
-    thread_name = "aikido-process-worker-" + str(multiprocessing.current_process().pid)
+        return
+    ipc = IPCClient.get()
+    if not ipc or not ipc.key:
+        return
 
     with _load_worker_lock:
-        # Each worker process should have only one periodic synchronization thread.
-        if any(thread.name == thread_name for thread in threading.enumerate()):
+        if cache.config_worker and cache.config_worker.is_alive():
             return
 
-        # Run setup without a request context to prevent self-deadlock when hooks
-        # triggered by imports or error logging call load_worker() again.
-        contextvars.Context().run(_start_worker, thread_name)
+        # Imports and logging during setup must not re-enter request handling.
+        contextvars.Context().run(_start_worker, ipc, cache)
 
 
-def _start_worker(thread_name):
-    # Try to load config for the first request instead of waiting for periodic sync.
-    if not thread_cache.is_config_loaded():
-        try:
-            thread_cache.renew()
-        except Exception as e:
-            logger.warning("An error occurred during data synchronization: %s", e)
-
-    thread = threading.Thread(target=aikido_process_worker_thread, name=thread_name)
-    thread.daemon = True
-    thread.start()
+def _start_worker(ipc, cache):
+    ready = threading.Event()
+    worker = threading.Thread(
+        target=subscribe_to_config,
+        args=(ipc, cache, ready),
+        name="aikido-process-worker",
+        daemon=True,
+    )
+    worker.start()
+    cache.config_worker = worker
+    # Bound the first request's wait even if the agent is unavailable.
+    if cache.config.last_updated_at <= 0:
+        ready.wait(timeout=5)
