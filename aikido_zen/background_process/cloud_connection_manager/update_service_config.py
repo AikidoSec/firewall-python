@@ -48,3 +48,4 @@ def update_service_config(connection_manager, res):
 
     # Workers use a new revision to restart schema sampling, so we advance it
     connection_manager.conf.revision += 1
+    connection_manager.subscriptions.publish(connection_manager.conf)

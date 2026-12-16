@@ -7,6 +7,7 @@ from aikido_zen.helpers.logging import logger
 from aikido_zen.helpers.get_current_unixtime_ms import get_unixtime_ms
 from .update_firewall_lists import update_firewall_lists
 from ..api.http_api import ReportingApiHTTP
+from ..commands.subscribe_config import ConfigSubscriptions
 from ..service_config import ServiceConfig
 from aikido_zen.storage.users import Users
 from aikido_zen.storage.hostnames import Hostnames
@@ -37,6 +38,7 @@ class CloudConnectionManager:
         self.api: ReportingApiHTTP = api
         self.token = token  # Should be instance of the Token class!
         self.attack_times = []
+        self.subscriptions = ConfigSubscriptions()
         self.routes = Routes(200)
         self.hostnames = Hostnames(200)
         self.conf = ServiceConfig(
