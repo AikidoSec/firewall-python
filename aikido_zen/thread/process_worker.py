@@ -21,7 +21,12 @@ def aikido_process_worker_thread():
     startup_deadline = time.monotonic() + INITIAL_CONFIG_RETRY_WINDOW_SECONDS
 
     while True:
-        # Print information about the process
+        # The loader already handles the first sync before starting this thread.
+        if not thread_cache.is_config_loaded() and time.monotonic() < startup_deadline:
+            time.sleep(INITIAL_CONFIG_RETRY_SECONDS)
+        else:
+            time.sleep(RENEW_CACHE_EVERY_X_SEC)
+
         logger.debug(
             "PID=%s Name=%s - process_worker renewing thread cache.",
             current_process.pid,
@@ -32,8 +37,3 @@ def aikido_process_worker_thread():
             thread_cache.renew()
         except Exception as e:
             logger.warning("An error occurred during data synchronization: %s", e)
-
-        if not thread_cache.is_config_loaded() and time.monotonic() < startup_deadline:
-            time.sleep(INITIAL_CONFIG_RETRY_SECONDS)
-        else:
-            time.sleep(RENEW_CACHE_EVERY_X_SEC)

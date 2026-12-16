@@ -14,7 +14,7 @@ from aikido_zen.background_process.commands import sync_data
 from aikido_zen.background_process.routes import Routes
 from aikido_zen.sources.functions.request_handler import post_response
 from . import process_worker_loader
-from .thread_cache import ThreadCache, get_cache
+from .thread_cache import ThreadCache, global_thread_cache
 from .. import set_user
 from ..background_process.packages import PackagesStore
 from ..background_process.service_config import ServiceConfig
@@ -37,9 +37,8 @@ def thread_cache():
 def run_around_tests():
     test_utils.generate_and_set_context()
     yield
-    # Make sure to reset thread cache after every test so it does not
-    # interfere with other tests
-    get_cache().reset()
+    # Calling get_cache() here would start a real worker during teardown.
+    global_thread_cache.reset()
     current_context.set(None)
 
 

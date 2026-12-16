@@ -22,6 +22,7 @@ def sleeps_over(iterations, config_loaded=False, clock_step=0):
     slept = []
 
     def stop_eventually(seconds):
+        assert renew.call_count == len(slept)
         slept.append(seconds)
         if len(slept) >= iterations:
             raise KeyboardInterrupt
@@ -36,7 +37,7 @@ def sleeps_over(iterations, config_loaded=False, clock_step=0):
         clock[0] += clock_step
         return clock[0]
 
-    with patch("aikido_zen.thread.thread_cache.renew"), patch(
+    with patch.object(thread_cache, "renew") as renew, patch(
         "time.monotonic", side_effect=fake_monotonic
     ), patch("time.sleep", side_effect=stop_eventually):
         try:
@@ -106,7 +107,7 @@ def test_periodic_sync_delivers_large_batch_after_receiver_stall(monkeypatch):
         server.start()
         try:
             with patch.object(
-                process_worker.time, "sleep", side_effect=KeyboardInterrupt
+                process_worker.time, "sleep", side_effect=[None, KeyboardInterrupt]
             ):
                 with pytest.raises(KeyboardInterrupt):
                     process_worker.aikido_process_worker_thread()
