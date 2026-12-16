@@ -1,39 +1,43 @@
-import multiprocessing
+import json
 import time
+from multiprocessing.connection import Client
 
+from aikido_zen.background_process.commands import subscribe_config
+from aikido_zen.background_process.ipc import IPCClient
 from aikido_zen.helpers.logging import logger
-from aikido_zen.thread import thread_cache
 
-# Renew the cache from this background worker every 15 seconds
-RENEW_CACHE_EVERY_X_SEC = 15
-INITIAL_CONFIG_RETRY_SECONDS = 1
-INITIAL_CONFIG_RETRY_WINDOW_SECONDS = 60
+TELEMETRY_INTERVAL_SECONDS = 5
 
 
-def aikido_process_worker_thread():
-    """
-    process worker -> When a web server like gUnicorn makes new processes, and those have multiple threads,
-    Aikido process worker is linked to those new processes, so in essence it's 1 extra thread. This thread
-    is responsible for syncing statistics, route data, configuration, ...
-    """
-    # Get the current process
-    current_process = multiprocessing.current_process()
-    startup_deadline = time.monotonic() + INITIAL_CONFIG_RETRY_WINDOW_SECONDS
+def subscribe_to_config(ipc, cache, ready):
+    """Keep one subscription open for the lifetime of the worker."""
+    while IPCClient.get() is ipc:
+        try:
+            with Client(ipc.address) as conn:
+                conn.send_bytes(
+                    json.dumps((subscribe_config.IDENTIFIER, None)).encode()
+                )
+                _receive_updates(conn, cache, ready)
+        except Exception as error:
+            ready.set()
+            logger.debug("Config subscription disconnected: %s", error)
+            time.sleep(1)
 
+
+def _receive_updates(conn, cache, ready):
+    """Wait for pushed settings until the next telemetry batch is due."""
+    next_flush = time.monotonic() + TELEMETRY_INTERVAL_SECONDS
     while True:
-        # Print information about the process
-        logger.debug(
-            "PID=%s Name=%s - process_worker renewing thread cache.",
-            current_process.pid,
-            current_process.name,
-        )
+        remaining = next_flush - time.monotonic()
+        if remaining > 0 and conn.poll(remaining):
+            config = json.loads(conn.recv_bytes())
+            if config is not None:
+                cache.apply_config(config)
+            ready.set()
+            continue
 
         try:
-            thread_cache.renew()
-        except Exception as e:
-            logger.warning("An error occurred during data synchronization: %s", e)
-
-        if not thread_cache.is_config_loaded() and time.monotonic() < startup_deadline:
-            time.sleep(INITIAL_CONFIG_RETRY_SECONDS)
-        else:
-            time.sleep(RENEW_CACHE_EVERY_X_SEC)
+            cache.flush()
+        except Exception as error:
+            logger.debug("Failed to flush telemetry: %s", error)
+        next_flush = time.monotonic() + TELEMETRY_INTERVAL_SECONDS

@@ -18,6 +18,7 @@ class ThreadCache:
     """
 
     def __init__(self):
+        self.config_worker = None
         self.hostnames = Hostnames(200)
         self.users = Users(1000)
         self.stats = Statistics()
@@ -57,14 +58,11 @@ class ThreadCache:
         self.ai_stats.clear()
         PackagesStore.clear()
 
-    def renew(self):
+    def flush(self):
         ipc = IPCClient.get()
         if not ipc:
             return
 
-        # Clear deltas before the IPC, not after. Clearing post-response would
-        # wipe any increments that arrived in the window where the IPC released
-        # the GIL.
         routes_to_send = self.routes.get_routes_with_hits()
         # Keep the original route objects in the payload. Resetting them in place
         # would also erase the hits and schemas being sent.
@@ -75,45 +73,30 @@ class ThreadCache:
                 "apispec": {},
             }
         payload = {
-            "config_revision": self.config.revision,
             "current_routes": routes_to_send,
             "middleware_installed": self.middleware_installed,
             "hostnames": self.hostnames.as_array(),
             "users": self.users.as_array(),
-            "stats": self.stats.get_record(),
             "ai_stats": self.ai_stats.get_stats(),
             "packages": PackagesStore.export(),
         }
-        self._clear_synced_deltas()
-        res = ipc.send_message(sync_data.generate(payload))
-        if not res["success"] or not res["data"]:
+        if self.stats.empty() and not any(payload.values()):
             return
+        payload["stats"] = self.stats.get_record()
+        self._clear_synced_deltas()
+        ipc.send_message_async(sync_data.generate(payload))
 
-        config = res["data"].get("config")
-        if isinstance(config, dict):
-            config = ServiceConfig.from_dict(config)
-            if config.revision != self.config.revision:
-                self.routes.reset_sampling()
-            self.config = config
+    def apply_config(self, data):
+        config = ServiceConfig.from_dict(data)
+        if config.revision != self.config.revision:
+            self.routes.reset_sampling()
+        self.config = config
 
 
-# For these 2 functions and the data they process, we rely on Python's GIL
-# See here: https://wiki.python.org/moin/GlobalInterpreterLock
 global_thread_cache = ThreadCache()
 
 
 def get_cache():
-    """
-    Returns the cache, protected by Python's GIL (so not our own mutex),
-    and starts the process worker (which syncs info between the cache and agent), if it doesn't already exist.
-    """
-    process_worker_loader.load_worker()
+    """Subscribe on the first request and return the process-local cache."""
+    process_worker_loader.load_worker(global_thread_cache)
     return global_thread_cache
-
-
-def is_config_loaded():
-    return global_thread_cache.config.last_updated_at > 0
-
-
-def renew():
-    global_thread_cache.renew()

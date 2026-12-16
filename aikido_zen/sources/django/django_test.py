@@ -292,6 +292,8 @@ def test_rate_limit_checks_the_current_identity(asgi, monkeypatch):
     decisions = []
 
     class LocalIPC:
+        key = None
+
         def send_message(self, message):
             if message.identifier == "SHOULD_RATELIMIT":
                 decisions.append(message.request)
@@ -339,6 +341,8 @@ def test_rate_limit_checks_the_ip_an_earlier_middleware_set(monkeypatch):
     decisions = []
 
     class LocalIPC:
+        key = None
+
         def send_message(self, message):
             if message.identifier == "SHOULD_RATELIMIT":
                 decisions.append(message.request)
@@ -363,6 +367,8 @@ def test_request_is_counted_once_when_the_aikido_middleware_blocks_it_or_not(
     monkeypatch.setattr(get_cache().config, "endpoints", [endpoint])
 
     class LocalIPC:
+        key = None
+
         def send_message(self, message):
             if message.identifier == "SHOULD_RATELIMIT":
                 return {"success": True, "data": {"block": block, "trigger": "ip"}}
