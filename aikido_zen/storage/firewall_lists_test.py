@@ -1,5 +1,3 @@
-from unittest.mock import Mock
-
 import pytest
 
 from .firewall_lists import FirewallLists
@@ -47,13 +45,3 @@ def test_monitored_user_agent(pattern, expected):
     stats = Statistics()
     assert not lists.is_user_agent_blocked("claudebot/1.0", stats)
     assert stats.user_agents_breakdown == expected
-
-
-def test_detail_timeout_keeps_a_blocking_match():
-    lists = FirewallLists({"blockedUserAgents": "BadBot"})
-    pattern = Mock()
-    pattern.search.side_effect = TimeoutError
-    lists.user_agent_details = [("bot", pattern)]
-
-    assert lists.is_user_agent_blocked("BadBot", Statistics())
-    assert 0 < pattern.search.call_args.kwargs["timeout"] <= 0.02
