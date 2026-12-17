@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from aikido_zen.context import current_context
+from aikido_zen.sources.functions.request_handler import request_handler
 from . import starlette_applications, starlette_routing
 
 
@@ -56,19 +57,8 @@ async def call(app, scope, by_position=3):
 
 
 @pytest.mark.asyncio
-async def test_the_status_of_a_response_is_reported(calls):
-    sent = await call(respond(404), make_scope())
-
-    assert sent == ["http.response.start", "http.response.body"]
-    assert calls == [
-        {"stage": "init"},
-        {"stage": "post_response", "status_code": 404, "discover_route": False},
-    ]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("by_position", [0, 2])
-async def test_send_passed_by_name_is_wrapped_too(calls, by_position):
+@pytest.mark.parametrize("by_position", [0, 2, 3])
+async def test_the_status_of_a_response_is_reported(calls, by_position):
     sent = await call(respond(404), make_scope(), by_position)
 
     assert sent == ["http.response.start", "http.response.body"]
@@ -98,9 +88,36 @@ async def test_a_mounted_app_keeps_the_request_of_the_app_around_it(calls):
 
 
 @pytest.mark.asyncio
+async def test_a_request_inside_a_request_does_not_replace_its_context(calls):
+    contexts = []
+
+    async def app(scope, receive, send):
+        contexts.append(current_context.get())
+        await call(respond(200), make_scope(path="/inside"))
+        contexts.append(current_context.get())
+        await respond(200)(scope, receive, send)
+
+    await call(app, make_scope())
+
+    assert contexts[0] is contexts[1]
+    assert current_context.get() is None
+
+
+@pytest.mark.asyncio
+async def test_a_response_that_a_mounted_app_reported_is_not_reported_again(calls):
+    async def mounted_app(scope, receive, send):
+        request_handler(stage="post_response", status_code=404)
+        await respond(404)(scope, receive, send)
+
+    await call(mounted_app, make_scope())
+
+    assert calls == [{"stage": "init"}]
+
+
+@pytest.mark.asyncio
 async def test_a_zen_block_behind_a_scope_copy_is_not_reported(calls):
     async def blocked_route(scope, receive, send):
-        starlette_applications.skip_post_response(scope)
+        starlette_applications.get_request_state(scope)["skip_post_response"] = True
         await respond(403)(scope, receive, send)
 
     async def copying_middleware(scope, receive, send):

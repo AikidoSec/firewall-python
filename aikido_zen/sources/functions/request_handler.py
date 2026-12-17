@@ -1,5 +1,6 @@
 """Exports request_handler function"""
 
+import contextvars
 import aikido_zen.context as ctx
 from aikido_zen.api_discovery.get_api_info import get_api_info
 from aikido_zen.helpers.is_useful_route import is_useful_route
@@ -13,6 +14,7 @@ from ...helpers.serialize_to_json import serialize_to_json
 from ...storage.attack_wave_detector_store import attack_wave_detector_store
 
 ANALYSIS_ON_FIRST_X_ROUTES = 20
+outer_request_state = contextvars.ContextVar("outer_request_state", default=None)
 
 
 def request_handler(stage, status_code=0, discover_route=True):
@@ -77,6 +79,10 @@ def pre_response():
 
 def post_response(status_code, discover_route=True):
     """Checks if the current route is useful and performs attack wave detection"""
+    # An app mounted in a Starlette app reports first, so Starlette skips the response.
+    outer_request = outer_request_state.get()
+    if outer_request is not None:
+        outer_request["skip_post_response"] = True
     context = ctx.get_current_context()
     if not context:
         return

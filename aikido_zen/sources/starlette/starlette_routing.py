@@ -1,6 +1,6 @@
 from aikido_zen.helpers.logging import logger
 from .extract_data_from_request import extract_data_from_request
-from .starlette_applications import mark_route_matched, skip_post_response
+from .starlette_applications import get_request_state
 from ..functions.request_handler import request_handler
 from ...sinks import on_import, patch_function
 
@@ -32,7 +32,8 @@ def aik_route_func_wrapper(func):
             req = args[0]
             if not req:
                 return
-            mark_route_matched(req.scope)
+            request_state = get_request_state(req.scope)
+            request_state["route_matched"] = True
             try:
                 await extract_data_from_request(req)
             except Exception as e:
@@ -42,7 +43,7 @@ def aik_route_func_wrapper(func):
             if pre_response_results:
                 response = create_starlette_response(pre_response_results)
                 if response:
-                    skip_post_response(req.scope)
+                    request_state["skip_post_response"] = True
                     # Make sure to not return when an error occurred or there is an invalid response
                     return response
         except Exception as e:
@@ -62,16 +63,12 @@ def aik_route_func_wrapper(func):
             import inspect
 
             is_async_callable = inspect.iscoroutinefunction
-        res = None
         if is_async_callable(func):
-            res = await func(*args, **kwargs)
-        else:
-            # `func` provided by the end-user is allowed to be both synchronous and asynchronous
-            # Here we convert sync functions in the same way the starlette codebase does to ensure
-            # there are no compatibility issues and the behaviour remains unchanged.
-            res = await functools.partial(run_in_threadpool, func)(*args, **kwargs)
-
-        return res
+            return await func(*args, **kwargs)
+        # `func` provided by the end-user is allowed to be both synchronous and asynchronous
+        # Here we convert sync functions in the same way the starlette codebase does to ensure
+        # there are no compatibility issues and the behaviour remains unchanged.
+        return await functools.partial(run_in_threadpool, func)(*args, **kwargs)
 
     return aikido_route_func
 
