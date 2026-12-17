@@ -29,7 +29,7 @@ def test_unmatched_user_agent(ua):
 
 @pytest.mark.parametrize(
     "pattern, expected",
-    [(None, {}), ("", {}), ("[abc", {}), ("ClaudeBot|GPTBot", {"claudebot": 1})],
+    [(None, {}), ("", {}), ("[abc", {}), ("ClaudeBot|GPTBot", {"claudebot": 2})],
 )
 def test_monitored_user_agent(pattern, expected):
     lists = FirewallLists(
@@ -43,5 +43,14 @@ def test_monitored_user_agent(pattern, expected):
         }
     )
     stats = Statistics()
-    assert not lists.is_user_agent_blocked("claudebot/1.0", stats)
+    for _ in range(2):
+        assert not lists.is_user_agent_blocked("claudebot/1.0", stats)
     assert stats.user_agents_breakdown == expected
+
+
+def test_user_agent_cache_is_per_list_update():
+    stats = Statistics()
+    blocked = FirewallLists({"blockedUserAgents": "GPTBot"})
+    assert blocked.is_user_agent_blocked("GPTBot", stats)
+    updated = FirewallLists({"blockedUserAgents": "OtherBot"})
+    assert not updated.is_user_agent_blocked("GPTBot", stats)
