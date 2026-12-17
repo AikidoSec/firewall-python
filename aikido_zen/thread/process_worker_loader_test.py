@@ -9,6 +9,7 @@ from aikido_zen.thread.thread_cache import ThreadCache
 
 @pytest.fixture
 def startup(monkeypatch):
+    monkeypatch.setattr(loader, "atexit", Mock())
     context = object()
     monkeypatch.setattr(loader, "get_current_context", lambda: context)
     monkeypatch.setattr(loader.IPCClient, "get", Mock(return_value=Mock()))
@@ -28,6 +29,7 @@ def test_first_request_waits_once_even_if_the_agent_is_unavailable(startup):
         loader.load_worker(cache)
     worker.start.assert_called_once()
     ready.wait.assert_called_once_with(timeout=5)
+    loader.atexit.register.assert_called_once_with(cache.flush)
 
 
 def test_forked_worker_resubscribes_without_waiting_for_new_settings(startup):
