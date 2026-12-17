@@ -8,7 +8,7 @@ from aikido_zen.helpers.create_attack_wave_event import create_attack_wave_event
 from aikido_zen.thread.thread_cache import get_cache
 from .ip_allowed_to_access_route import ip_allowed_to_access_route
 from aikido_zen.background_process.ipc import IPCClient
-from aikido_zen.background_process.commands import check_firewall_lists, put_event
+from aikido_zen.background_process.commands import put_event
 from ...helpers.serialize_to_json import serialize_to_json
 from ...storage.attack_wave_detector_store import attack_wave_detector_store
 
@@ -47,43 +47,29 @@ def pre_response():
         return
 
     # Bypassed IPs skip all allowlist and blocklist checks
-    if cache.is_bypassed_ip(context.remote_address):
+    ip = context.remote_address
+    if cache.is_bypassed_ip(ip):
         return None
 
     # Per endpoint IP Allowlist
-    matched_endpoints = cache.config.get_endpoints(context.get_route_metadata())
-    if not ip_allowed_to_access_route(
-        context.remote_address, context.get_route_metadata(), matched_endpoints
-    ):
+    route = context.get_route_metadata()
+    matched_endpoints = cache.config.get_endpoints(route)
+    if not ip_allowed_to_access_route(ip, route, matched_endpoints):
         message = "Your IP address is not allowed to access this resource."
-        if context.remote_address:
-            message += f" (Your IP: {context.remote_address})"
+        if ip:
+            message += f" (Your IP: {ip})"
         return message, 403
 
-    # Do a check on firewall lists, this happens in background because of the heavy data.
-    ipc = IPCClient.get()
-    if not ipc:
-        return None
-    check_fw_lists_res = ipc.send_message(
-        check_firewall_lists.generate(
-            ip=context.remote_address, user_agent=context.get_user_agent()
-        ),
-    )
-    if not check_fw_lists_res["success"] or not check_fw_lists_res["data"]["blocked"]:
-        return
+    lists = cache.firewall_lists
+    if isinstance(ip, str):
+        if not lists.is_allowed_ip(ip):
+            return f"Your IP address is not allowed. (Your IP: {ip})", 403
 
-    block_type = check_fw_lists_res["data"]["type"]
+        reason = lists.check_ip_blocklists(ip, cache.stats)
+        if reason:
+            return f"Your IP address is blocked due to {reason} (Your IP: {ip})", 403
 
-    if block_type == "allowlist":
-        message = "Your IP address is not allowed."
-        message += " (Your IP: " + context.remote_address + ")"
-        return message, 403
-    if block_type == "blocklist":
-        message = "Your IP address is blocked due to "
-        message += check_fw_lists_res["data"]["reason"]
-        message += " (Your IP: " + context.remote_address + ")"
-        return message, 403
-    if block_type == "bot-blocking":
+    if lists.check_user_agent(context.get_user_agent(), cache.stats):
         msg = "You are not allowed to access this resource because you have been identified as a bot."
         return msg, 403
     return None

@@ -1,183 +1,93 @@
+from unittest.mock import Mock
+
 import pytest
-from unittest.mock import patch
 
 from aikido_zen.background_process.cloud_connection_manager import (
     CloudConnectionManager,
 )
-from aikido_zen.background_process.commands import check_firewall_lists
+from aikido_zen.thread.thread_cache import ThreadCache
 from aikido_zen.helpers import zen_internals
 from .update_firewall_lists import update_firewall_lists
 
 
-class MockApi:
-    """Mock API class to simulate API responses."""
-
-    def fetch_firewall_lists(self, token):
-        return {
-            "success": True,
-            "blockedIPAddresses": [
-                {
-                    "source": "example",
-                    "description": "Example description",
-                    "ips": ["192.168.1.0/24"],
-                }
-            ],
-            "allowedIPAddresses": [
-                {
-                    "source": "list1",
-                    "description": "Example description",
-                    "ips": ["192.168.1.3"],
-                },
-                {
-                    "source": "example",
-                    "description": "Example description",
-                    "ips": ["192.168.2.0/24"],
-                },
-            ],
-            "blockedUserAgents": "BadBot|Test",
-        }
-
-
-class MockApiNoUA:
-    """Mock API class to simulate API responses."""
-
-    def fetch_firewall_lists(self, token):
-        return {
-            "success": True,
-            "blockedIPAddresses": [
-                {
-                    "source": "example",
-                    "description": "Example description",
-                    "ips": ["192.168.1.0/24"],
-                }
-            ],
-            "allowedIPAddresses": [],
-            "blockedUserAgents": "",
-        }
-
-
-class MockApiInvalidRegex:
-    """Mock API class to simulate API responses."""
-
-    def fetch_firewall_lists(self, token):
-        return {
-            "success": True,
-            "blockedIPAddresses": [
-                {
-                    "source": "example",
-                    "description": "Example description",
-                    "ips": ["192.168.1.0/24"],
-                }
-            ],
-            "allowedIPAddresses": [],
-            "blockedUserAgents": "[abc",
-        }
-
-
-class MockApiInvalidNetwork:
-    """Mock API class to simulate a list with one network that is not valid."""
-
-    def __init__(self, invalid_network):
-        self.invalid_network = invalid_network
-
-    def fetch_firewall_lists(self, token):
-        return {
-            "success": True,
-            "blockedIPAddresses": [
-                {
-                    "source": "new",
-                    "description": "Example description",
-                    "ips": ["10.0.0.0/8", self.invalid_network],
-                }
-            ],
-            "allowedIPAddresses": [],
-            "blockedUserAgents": "NewBot",
-        }
+@pytest.fixture
+def lists():
+    return {
+        "success": True,
+        "blockedIPAddresses": [{"source": "example", "ips": ["192.168.1.0/24"]}],
+        "allowedIPAddresses": [{"ips": ["8.8.8.8"]}, {"ips": ["9.9.9.0/24"]}],
+        "blockedUserAgents": "BadBot|Test",
+    }
 
 
 @pytest.fixture
-def connection_manager():
-    """Fixture to create a CloudConnectionManager instance with a mock API."""
-
-    class TestCloudConnectionManager(CloudConnectionManager):
-        """A test version of CloudConnectionManager with a mock API."""
-
-        def __init__(self, token, serverless):
-            super().__init__(
-                block=False, api=MockApi(), token=token, serverless=serverless
-            )
-
-    return TestCloudConnectionManager(token="valid_token", serverless=False)
+def worker():
+    return ThreadCache()
 
 
-def test_update_firewall_lists_success(connection_manager):
-    # Call the function to test
+@pytest.fixture
+def connection_manager(worker, lists):
+    api = Mock()
+    api.fetch_firewall_lists.return_value = lists
+    manager = CloudConnectionManager(False, api, "valid_token", False)
+    manager.subscriptions.publish_firewall_lists = worker.apply_firewall_lists
+    return manager
+
+
+def test_update_firewall_lists_success(connection_manager, worker):
     update_firewall_lists(connection_manager)
-
-    # Check that the blocked IPs were set correctly
-    assert connection_manager.firewall_lists.is_blocked_ip("192.168.1.1")
-    assert connection_manager.firewall_lists.is_blocked_ip("192.168.1.2")
-
-    # Check that the allowed IPs were set correctly
-    assert connection_manager.firewall_lists.is_allowed_ip("192.168.1.3")
-    assert connection_manager.firewall_lists.is_allowed_ip("192.168.2.50")
-
-    # Check that the blocked user agents were set correctly
-    assert connection_manager.firewall_lists.is_user_agent_blocked(
-        "bAdBoT test woop wop"
-    )
-    assert not connection_manager.firewall_lists.is_user_agent_blocked("")
-    assert not connection_manager.firewall_lists.is_user_agent_blocked(None)
+    firewall_lists = worker.firewall_lists
+    assert firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
+    assert firewall_lists.check_ip_blocklists("192.168.1.2", worker.stats)
+    assert firewall_lists.is_allowed_ip("8.8.8.8")
+    assert firewall_lists.is_allowed_ip("9.9.9.50")
+    assert firewall_lists.is_allowed_ip("192.168.2.50")
+    assert not firewall_lists.is_allowed_ip("1.1.1.1")
+    assert firewall_lists.check_user_agent("bAdBoT test woop wop", worker.stats)
+    assert not firewall_lists.check_user_agent("", worker.stats)
+    assert not firewall_lists.check_user_agent(None, worker.stats)
 
 
-def test_update_firewall_lists_keeps_allowed_ips_when_rebuild_fails(
-    connection_manager, monkeypatch
+@pytest.mark.parametrize("field", ["allowedIPAddresses", "blockedIPAddresses"])
+def test_failed_rebuild_keeps_all_lists(
+    connection_manager, worker, lists, monkeypatch, caplog, field
 ):
     update_firewall_lists(connection_manager)
-    assert not connection_manager.firewall_lists.is_allowed_ip("1.1.1.1")
-
-    monkeypatch.setattr(
-        "aikido_zen.helpers.zen_internals._ip_matcher_create", lambda *args: None
-    )
-    update_firewall_lists(connection_manager)
-
-    assert not connection_manager.firewall_lists.is_allowed_ip("1.1.1.1")
-    assert connection_manager.firewall_lists.is_allowed_ip("192.168.2.50")
-    assert connection_manager.firewall_lists.is_blocked_ip("192.168.1.1")
-
-
-def test_update_firewall_lists_keeps_all_lists_when_a_blocklist_rebuild_fails(
-    connection_manager, monkeypatch, caplog
-):
-    update_firewall_lists(connection_manager)
-    assert connection_manager.firewall_lists.is_blocked_ip("192.168.1.1")
-
-    monkeypatch.setattr(
-        "aikido_zen.helpers.zen_internals._ip_matcher_create", lambda *args: None
-    )
-    connection_manager.api = MockApiNoUA()
+    current = worker.firewall_lists
+    monkeypatch.setattr(zen_internals, "_ip_matcher_create", lambda *args: None)
+    lists["blockedIPAddresses"] = []
+    lists["allowedIPAddresses"] = []
+    lists[field] = [{"source": "example", "ips": ["1.2.3.4"]}]
+    lists["blockedUserAgents"] = ""
     update_firewall_lists(connection_manager)
 
     assert "IP list example could not be built" in caplog.text
-    assert connection_manager.firewall_lists.is_blocked_ip("192.168.1.1")
-    assert connection_manager.firewall_lists.is_user_agent_blocked("BadBot")
+    assert worker.firewall_lists is current
+    assert not current.is_allowed_ip("1.1.1.1")
+    assert current.is_allowed_ip("9.9.9.50")
+    assert current.check_ip_blocklists("192.168.1.1", worker.stats)
+    assert current.check_user_agent("BadBot", worker.stats)
 
 
 @pytest.mark.parametrize("invalid_network", ["not-a-network", "\udc80.1.1.1"])
 def test_update_firewall_lists_skips_invalid_networks_and_logs_them(
-    connection_manager, caplog, invalid_network
+    connection_manager, worker, lists, caplog, invalid_network
 ):
     update_firewall_lists(connection_manager)
 
-    connection_manager.api = MockApiInvalidNetwork(invalid_network)
+    lists["blockedIPAddresses"] = [
+        {"source": "new", "ips": ["10.0.0.0/8", invalid_network]}
+    ]
+    lists["allowedIPAddresses"] = []
+    lists["blockedUserAgents"] = "NewBot"
     update_firewall_lists(connection_manager)
 
     assert "IP list new has 1 invalid network(s)" in caplog.text
-    assert connection_manager.firewall_lists.is_blocked_ip("10.0.0.1")
-    assert not connection_manager.firewall_lists.is_blocked_ip("192.168.1.1")
-    assert connection_manager.firewall_lists.is_allowed_ip("1.1.1.1")
-    assert connection_manager.firewall_lists.is_user_agent_blocked("NewBot")
-    assert not connection_manager.firewall_lists.is_user_agent_blocked("BadBot")
+    assert worker.firewall_lists.check_ip_blocklists("10.0.0.1", worker.stats)
+    assert not worker.firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
+    assert worker.firewall_lists.is_allowed_ip("1.1.1.1")
+    assert worker.firewall_lists.check_user_agent("NewBot", worker.stats)
+    assert not worker.firewall_lists.check_user_agent("BadBot", worker.stats)
 
 
 @pytest.mark.parametrize(
@@ -189,69 +99,53 @@ def test_update_firewall_lists_skips_invalid_networks_and_logs_them(
     ],
 )
 def test_update_firewall_lists_skips_an_allowlist_entry_without_ips(
-    connection_manager, allowed_entry
+    worker, allowed_entry
 ):
-    connection_manager.firewall_lists.update(
-        [{"source": "new", "description": "Example", "ips": ["10.0.0.0/8"]}],
-        [allowed_entry],
-        "NewBot",
-        [],
-        "",
-        [],
+    worker.apply_firewall_lists(
+        {
+            "blockedIPAddresses": [{"ips": ["10.0.0.0/8"]}],
+            "allowedIPAddresses": [allowed_entry],
+            "blockedUserAgents": "NewBot",
+        }
     )
 
-    assert connection_manager.firewall_lists.is_allowed_ip("8.8.8.8")
-    assert connection_manager.firewall_lists.is_blocked_ip("10.0.0.1")
-    assert connection_manager.firewall_lists.is_user_agent_blocked("NewBot")
+    assert worker.firewall_lists.is_allowed_ip("8.8.8.8")
+    assert worker.firewall_lists.check_ip_blocklists("10.0.0.1", worker.stats)
+    assert worker.firewall_lists.check_user_agent("NewBot", worker.stats)
 
 
 def test_update_firewall_lists_skips_an_allowlist_entry_with_only_invalid_ips(
-    connection_manager, caplog
+    worker, caplog
 ):
-    connection_manager.firewall_lists.update(
-        [],
-        [
-            {
-                "source": "list1",
-                "description": "Example",
-                "ips": ["foobar", "1.2.3.4/99"],
-            }
-        ],
-        "",
-        [],
-        "",
-        [],
+    worker.apply_firewall_lists(
+        {"allowedIPAddresses": [{"source": "list1", "ips": ["foobar", "1.2.3.4/99"]}]}
     )
 
     assert "IP list list1 has 2 invalid network(s)" in caplog.text
-    assert connection_manager.firewall_lists.is_allowed_ip("8.8.8.8")
+    assert worker.firewall_lists.is_allowed_ip("8.8.8.8")
 
 
 @pytest.mark.parametrize("ips", ["5.6.7.8", {"a": 1}, 5, True])
 @pytest.mark.parametrize("list_type", ["blocked", "allowed"])
 def test_update_firewall_lists_keeps_all_lists_when_ips_is_not_a_list(
-    connection_manager, caplog, ips, list_type
+    connection_manager, worker, lists, caplog, ips, list_type
 ):
     update_firewall_lists(connection_manager)
 
     malformed = {"source": "broken", "description": "Example", "ips": ips}
-    new_blocked = [{"source": "new", "description": "Example", "ips": ["10.0.0.0/8"]}]
-    connection_manager.firewall_lists.update(
-        new_blocked + [malformed] if list_type == "blocked" else new_blocked,
-        [malformed] if list_type == "allowed" else [],
-        "NewBot",
-        [],
-        "",
-        [],
-    )
+    lists["allowedIPAddresses"] = []
+    lists["blockedIPAddresses"] = [{"ips": ["10.0.0.0/8"]}]
+    lists[f"{list_type}IPAddresses"].append(malformed)
+    lists["blockedUserAgents"] = "NewBot"
+    update_firewall_lists(connection_manager)
 
     assert "IP list broken has no list of IPs" in caplog.text
-    assert connection_manager.firewall_lists.is_blocked_ip("192.168.1.1")
-    assert not connection_manager.firewall_lists.is_blocked_ip("10.0.0.1")
-    assert connection_manager.firewall_lists.is_allowed_ip("192.168.2.50")
-    assert not connection_manager.firewall_lists.is_allowed_ip("8.8.8.8")
-    assert connection_manager.firewall_lists.is_user_agent_blocked("BadBot")
-    assert not connection_manager.firewall_lists.is_user_agent_blocked("NewBot")
+    assert worker.firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
+    assert not worker.firewall_lists.check_ip_blocklists("10.0.0.1", worker.stats)
+    assert worker.firewall_lists.is_allowed_ip("9.9.9.50")
+    assert not worker.firewall_lists.is_allowed_ip("1.1.1.1")
+    assert worker.firewall_lists.check_user_agent("BadBot", worker.stats)
+    assert not worker.firewall_lists.check_user_agent("NewBot", worker.stats)
 
 
 @pytest.mark.parametrize(
@@ -262,180 +156,122 @@ def test_update_firewall_lists_keeps_all_lists_when_ips_is_not_a_list(
     ],
 )
 def test_update_firewall_lists_blocks_ips_from_a_list_without_description(
-    connection_manager, blocked_entry
+    worker, blocked_entry
 ):
-    connection_manager.firewall_lists.update([blocked_entry], [], "", [], "", [])
+    worker.apply_firewall_lists({"blockedIPAddresses": [blocked_entry]})
 
-    result = check_firewall_lists.process(
-        connection_manager, {"ip": "10.0.0.1", "user-agent": None}, None
+    assert (
+        worker.firewall_lists.check_ip_blocklists("10.0.0.1", worker.stats)
+        == "a firewall list"
     )
-    assert result == {
-        "blocked": True,
-        "type": "blocklist",
-        "reason": "a firewall list",
-    }
 
 
-def test_update_firewall_lists_without_ip_matcher(connection_manager, monkeypatch):
+def test_update_firewall_lists_without_ip_matcher(
+    connection_manager, worker, monkeypatch
+):
     monkeypatch.setattr("aikido_zen.helpers.zen_internals._ip_matcher_create", None)
 
     update_firewall_lists(connection_manager)
 
-    assert not connection_manager.firewall_lists.is_blocked_ip("192.168.1.1")
-    assert connection_manager.firewall_lists.is_allowed_ip("1.1.1.1")
-    assert connection_manager.firewall_lists.is_user_agent_blocked("BadBot")
+    assert not worker.firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
+    assert worker.firewall_lists.is_allowed_ip("1.1.1.1")
+    assert worker.firewall_lists.check_user_agent("BadBot", worker.stats)
 
 
-def test_update_firewall_lists_no_ua(connection_manager):
-    # Call the function to test
-    connection_manager.api = MockApiNoUA()
+@pytest.mark.parametrize("pattern", ["", "[abc"])
+def test_invalid_or_empty_user_agent_still_applies_ip_lists(
+    connection_manager, worker, lists, pattern
+):
+    lists["blockedUserAgents"] = pattern
     update_firewall_lists(connection_manager)
+    assert worker.firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
+    assert worker.firewall_lists.check_ip_blocklists("192.168.1.2", worker.stats)
+    assert not worker.firewall_lists.check_user_agent("BadBot", worker.stats)
+    assert worker.firewall_lists.blocked_user_agent_regex is None
 
-    # Check that the blocked IPs were set correctly
-    assert connection_manager.firewall_lists.is_blocked_ip("192.168.1.1")
-    assert connection_manager.firewall_lists.is_blocked_ip("192.168.1.2")
 
-    # Check that the blocked user agents were set correctly
-    assert not connection_manager.firewall_lists.is_user_agent_blocked(
-        "bAdBoT test woop wop"
+@pytest.mark.parametrize("token, serverless", [(None, False), ("token", True)])
+def test_skip_fetch_without_token_or_in_serverless_mode(
+    connection_manager, token, serverless
+):
+    connection_manager.token = token
+    connection_manager.serverless = serverless
+    update_firewall_lists(connection_manager)
+    connection_manager.api.fetch_firewall_lists.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", [{"success": False}, Exception("API error")])
+def test_failed_fetch_keeps_current_lists(connection_manager, worker, failure):
+    update_firewall_lists(connection_manager)
+    current = worker.firewall_lists
+    connection_manager.api.fetch_firewall_lists.side_effect = [failure]
+    update_firewall_lists(connection_manager)
+    assert worker.firewall_lists is current
+
+
+@pytest.fixture
+def monitored_lists():
+    return {
+        "success": True,
+        "blockedIPAddresses": [{"key": "geoip/blocked", "ips": ["1.2.3.4"]}],
+        "allowedIPAddresses": [],
+        "monitoredIPAddresses": [
+            {"key": "tor/exit_nodes", "source": "tor", "ips": ["9.9.9.9"]}
+        ],
+        "blockedUserAgents": "GPTBot",
+        "monitoredUserAgents": "ClaudeBot",
+        "userAgentDetails": [
+            {"key": "gptbot", "pattern": "GPTBot"},
+            {"key": "claudebot", "pattern": "ClaudeBot"},
+            {"key": "invalid", "pattern": "[abc"},
+        ],
+    }
+
+
+def test_update_firewall_lists_monitored_lists(
+    connection_manager, worker, monitored_lists
+):
+    connection_manager.api.fetch_firewall_lists.return_value = monitored_lists
+    update_firewall_lists(connection_manager)
+    firewall_lists = worker.firewall_lists
+
+    assert not firewall_lists.check_ip_blocklists("9.9.9.9", worker.stats)
+    assert firewall_lists.check_ip_blocklists("1.2.3.4", worker.stats)
+    assert worker.stats.ip_addresses_breakdown == {
+        "tor/exit_nodes": 1,
+        "geoip/blocked": 1,
+    }
+    assert not firewall_lists.check_user_agent(
+        "Mozilla/5.0 (claudebot/1.0)", worker.stats
     )
-    assert not connection_manager.firewall_lists.is_user_agent_blocked("")
-    assert connection_manager.firewall_lists.blocked_user_agent_regex is None
+    assert worker.stats.user_agents_breakdown == {"claudebot": 1}
 
 
-def test_update_firewall_lists_invalid_regex(connection_manager):
-    # Call the function to test
-    connection_manager.api = MockApiInvalidRegex()
+def test_update_firewall_lists_without_monitored_lists(connection_manager, worker):
     update_firewall_lists(connection_manager)
+    firewall_lists = worker.firewall_lists
 
-    # Check that the blocked IPs were set correctly
-    assert connection_manager.firewall_lists.is_blocked_ip("192.168.1.1")
-    assert connection_manager.firewall_lists.is_blocked_ip("192.168.1.2")
-
-    # Check that the blocked user agents were set correctly
-    assert not connection_manager.firewall_lists.is_user_agent_blocked(
-        "bAdBoT test woop wop"
-    )
-    assert not connection_manager.firewall_lists.is_user_agent_blocked("")
-    assert connection_manager.firewall_lists.blocked_user_agent_regex is None
-
-
-def test_update_firewall_lists_no_token(connection_manager):
-    # Set token to None
-    connection_manager.token = None
-    update_firewall_lists(connection_manager)
-    # No changes should be made, so we check the initial state
-    assert connection_manager.conf.bypassed_ips.is_empty()
-
-
-def test_update_firewall_lists_serverless(connection_manager):
-    # Set serverless to True
-    connection_manager.serverless = True
-    update_firewall_lists(connection_manager)
-    # No changes should be made, so we check the initial state
-    assert connection_manager.conf.bypassed_ips.is_empty()
-
-
-def test_update_firewall_lists_api_failure(connection_manager):
-    # Override the mock API to simulate a failure
-    class FailingApi:
-        def fetch_firewall_lists(self, token):
-            return {"success": False}
-
-    connection_manager.api = FailingApi()
-    update_firewall_lists(connection_manager)
-    # No changes should be made, so we check the initial state
-    assert connection_manager.conf.bypassed_ips.is_empty()
-
-
-def test_update_firewall_lists_exception_handling(connection_manager):
-    # Override the mock API to raise an exception
-    class ExceptionApi:
-        def fetch_firewall_lists(self, token):
-            raise Exception("API error")
-
-    connection_manager.api = ExceptionApi()
-    update_firewall_lists(connection_manager)
-    # No changes should be made, so we check the initial state
-    assert connection_manager.conf.bypassed_ips.is_empty()
-
-
-class MockApiMonitoredLists:
-    def fetch_firewall_lists(self, token):
-        return {
-            "success": True,
-            "blockedIPAddresses": [
-                {
-                    "key": "geoip/blocked",
-                    "source": "geoip",
-                    "description": "geo restrictions",
-                    "ips": ["1.2.3.4"],
-                }
-            ],
-            "allowedIPAddresses": [],
-            "monitoredIPAddresses": [
-                {
-                    "key": "tor/exit_nodes",
-                    "source": "tor",
-                    "description": "Tor exit nodes",
-                    "ips": ["9.9.9.9"],
-                }
-            ],
-            "blockedUserAgents": "GPTBot",
-            "monitoredUserAgents": "ClaudeBot",
-            "userAgentDetails": [
-                {"key": "gptbot", "pattern": "GPTBot"},
-                {"key": "claudebot", "pattern": "ClaudeBot"},
-                {"key": "invalid", "pattern": "[abc"},
-            ],
-        }
-
-
-def test_update_firewall_lists_monitored_lists(connection_manager):
-    connection_manager.api = MockApiMonitoredLists()
-    update_firewall_lists(connection_manager)
-    firewall_lists = connection_manager.firewall_lists
-
-    assert firewall_lists.get_matching_monitored_ip_list_keys("9.9.9.9") == [
-        "tor/exit_nodes"
-    ]
-    assert firewall_lists.get_matching_blocked_ip_list_keys("1.2.3.4") == [
-        "geoip/blocked"
-    ]
-    assert firewall_lists.is_monitored_user_agent("Mozilla/5.0 (ClaudeBot/1.0)")
-    assert not firewall_lists.is_user_agent_blocked("Mozilla/5.0 (ClaudeBot/1.0)")
-    assert firewall_lists.get_matching_user_agent_keys("claudebot/1.0") == ["claudebot"]
-    assert [d["key"] for d in firewall_lists.user_agent_details] == [
-        "gptbot",
-        "claudebot",
-    ]
-
-
-def test_update_firewall_lists_without_monitored_lists(connection_manager):
-    update_firewall_lists(connection_manager)
-    firewall_lists = connection_manager.firewall_lists
-
-    assert firewall_lists.is_blocked_ip("192.168.1.1")
+    assert firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
     assert firewall_lists.monitored_ips == []
     assert firewall_lists.monitored_user_agent_regex is None
     assert firewall_lists.user_agent_details == []
 
 
-def test_update_firewall_lists_invalid_monitored_user_agents(connection_manager):
-    connection_manager.api = MockApiMonitoredLists()
-    lists = connection_manager.api.fetch_firewall_lists("token")
-    lists["monitoredUserAgents"] = "[abc"
-    connection_manager.api.fetch_firewall_lists = lambda token: lists
+def test_update_firewall_lists_invalid_monitored_user_agents(
+    connection_manager, worker, monitored_lists
+):
+    connection_manager.api.fetch_firewall_lists.return_value = monitored_lists
+    monitored_lists["monitoredUserAgents"] = "[abc"
     update_firewall_lists(connection_manager)
-    firewall_lists = connection_manager.firewall_lists
+    firewall_lists = worker.firewall_lists
 
     assert firewall_lists.monitored_user_agent_regex is None
-    assert firewall_lists.get_matching_user_agent_keys("GPTBot/1.0") == ["gptbot"]
-    assert firewall_lists.is_user_agent_blocked("GPTBot/1.0")
+    assert firewall_lists.check_user_agent("GPTBot/1.0", worker.stats)
+    assert worker.stats.user_agents_breakdown == {"gptbot": 1}
 
 
 def test_update_firewall_lists_drops_a_monitored_list_that_fails_to_build(
-    connection_manager, monkeypatch
+    connection_manager, worker, monkeypatch, monitored_lists
 ):
     update_firewall_lists(connection_manager)
 
@@ -446,47 +282,42 @@ def test_update_firewall_lists_drops_a_monitored_list_that_fails_to_build(
             None if networks == b"9.9.9.9" else real_create(networks, size)
         ),
     )
-    connection_manager.api = MockApiMonitoredLists()
+    connection_manager.api.fetch_firewall_lists.return_value = monitored_lists
     update_firewall_lists(connection_manager)
 
-    firewall_lists = connection_manager.firewall_lists
-    assert firewall_lists.is_blocked_ip("1.2.3.4")
-    assert not firewall_lists.is_blocked_ip("192.168.1.1")
-    assert firewall_lists.is_user_agent_blocked("GPTBot")
+    firewall_lists = worker.firewall_lists
+    assert firewall_lists.check_ip_blocklists("1.2.3.4", worker.stats)
+    assert not firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
+    assert firewall_lists.check_user_agent("GPTBot", worker.stats)
     assert firewall_lists.monitored_ips == []
-    assert firewall_lists.get_matching_monitored_ip_list_keys("9.9.9.9") == []
-    assert [d["key"] for d in firewall_lists.user_agent_details] == [
-        "gptbot",
-        "claudebot",
-    ]
+    assert not firewall_lists.check_ip_blocklists("9.9.9.9", worker.stats)
+    assert worker.stats.ip_addresses_breakdown == {"geoip/blocked": 1}
+    assert worker.stats.user_agents_breakdown == {"gptbot": 1}
 
 
 def test_update_firewall_lists_skips_invalid_monitored_networks(
-    connection_manager, caplog
+    connection_manager, worker, caplog, monitored_lists
 ):
-    connection_manager.api = MockApiMonitoredLists()
-    lists = connection_manager.api.fetch_firewall_lists("token")
-    lists["monitoredIPAddresses"][0]["ips"] = ["9.9.9.9", "not-a-network"]
-    connection_manager.api.fetch_firewall_lists = lambda token: lists
+    connection_manager.api.fetch_firewall_lists.return_value = monitored_lists
+    monitored_lists["monitoredIPAddresses"][0]["ips"] = ["9.9.9.9", "not-a-network"]
     update_firewall_lists(connection_manager)
 
     assert "IP list tor has 1 invalid network(s)" in caplog.text
-    assert connection_manager.firewall_lists.get_matching_monitored_ip_list_keys(
-        "9.9.9.9"
-    ) == ["tor/exit_nodes"]
+    assert not worker.firewall_lists.check_ip_blocklists("9.9.9.9", worker.stats)
+    assert worker.stats.ip_addresses_breakdown == {"tor/exit_nodes": 1}
 
 
 def test_update_firewall_lists_skips_a_monitored_entry_that_is_not_an_object(
-    connection_manager,
+    connection_manager, worker, monitored_lists
 ):
-    connection_manager.api = MockApiMonitoredLists()
-    lists = connection_manager.api.fetch_firewall_lists("token")
-    lists["monitoredIPAddresses"].insert(0, None)
-    connection_manager.api.fetch_firewall_lists = lambda token: lists
+    connection_manager.api.fetch_firewall_lists.return_value = monitored_lists
+    monitored_lists["monitoredIPAddresses"].insert(0, None)
     update_firewall_lists(connection_manager)
-    firewall_lists = connection_manager.firewall_lists
+    firewall_lists = worker.firewall_lists
 
-    assert firewall_lists.is_blocked_ip("1.2.3.4")
-    assert firewall_lists.get_matching_monitored_ip_list_keys("9.9.9.9") == [
-        "tor/exit_nodes"
-    ]
+    assert firewall_lists.check_ip_blocklists("1.2.3.4", worker.stats)
+    assert not firewall_lists.check_ip_blocklists("9.9.9.9", worker.stats)
+    assert worker.stats.ip_addresses_breakdown == {
+        "tor/exit_nodes": 1,
+        "geoip/blocked": 1,
+    }

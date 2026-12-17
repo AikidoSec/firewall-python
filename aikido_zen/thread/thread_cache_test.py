@@ -428,6 +428,17 @@ def test_flush_sends_rate_limit_stats_without_a_route(sync):
     assert manager.statistics.rate_limited_hits == 1
 
 
+def test_flush_combines_firewall_list_matches_without_routes(sync):
+    cache, manager, _, _, _ = sync
+    for _ in range(2):
+        cache.stats.on_ip_address_matches(["vpn", "vpn"])
+        cache.stats.on_user_agent_matches(["crawler"])
+        cache.flush()
+    cache.flush()
+    assert manager.statistics.ip_addresses_breakdown == {"vpn": 4}
+    assert manager.statistics.user_agents_breakdown == {"crawler": 2}
+
+
 def test_sync_includes_updates_to_routes_already_in_payload(sync):
     cache, manager, _, _, context = sync
     post_response(200)

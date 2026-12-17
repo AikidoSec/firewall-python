@@ -2,7 +2,6 @@ import json
 
 from aikido_zen.helpers.logging import logger
 from . import (
-    check_firewall_lists,
     ping,
     put_event,
     read_property,
@@ -11,7 +10,6 @@ from . import (
 )
 
 commands_map = {
-    check_firewall_lists.IDENTIFIER: check_firewall_lists.process,
     ping.IDENTIFIER: ping.process,
     put_event.IDENTIFIER: put_event.process,
     read_property.IDENTIFIER: read_property.process,

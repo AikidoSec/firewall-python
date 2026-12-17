@@ -1,3 +1,5 @@
+from collections import Counter
+
 import aikido_zen.helpers.get_current_unixtime_ms as t
 from aikido_zen.storage.statistics.operations import Operations
 
@@ -10,19 +12,10 @@ class Statistics:
     """
 
     def __init__(self):
-        self.total_hits = 0
-
-        self.attacks_detected = 0
-        self.attacks_blocked = 0
-
-        self.attack_waves_detected = 0
-        self.attack_waves_blocked = 0
-
-        self.rate_limited_hits = 0
-        self.started_at = t.get_unixtime_ms()
         self.operations = Operations()
-        self.ip_addresses_breakdown = {}
-        self.user_agents_breakdown = {}
+        self.ip_addresses_breakdown = Counter()
+        self.user_agents_breakdown = Counter()
+        self.clear()
 
     def clear(self):
         self.total_hits = 0
@@ -36,8 +29,8 @@ class Statistics:
         self.rate_limited_hits = 0
         self.started_at = t.get_unixtime_ms()
         self.operations.clear()
-        self.ip_addresses_breakdown = {}
-        self.user_agents_breakdown = {}
+        self.ip_addresses_breakdown.clear()
+        self.user_agents_breakdown.clear()
 
     def increment_total_hits(self):
         self.total_hits += 1
@@ -57,10 +50,10 @@ class Statistics:
             self.attack_waves_blocked += 1
 
     def on_ip_address_matches(self, keys):
-        count_matches(self.ip_addresses_breakdown, keys)
+        self.ip_addresses_breakdown.update(keys)
 
     def on_user_agent_matches(self, keys):
-        count_matches(self.user_agents_breakdown, keys)
+        self.user_agents_breakdown.update(keys)
 
     def get_record(self):
         current_time = t.get_unixtime_ms()
@@ -95,6 +88,12 @@ class Statistics:
         self.attack_waves_detected += attack_waves.get("total", 0)
         self.attack_waves_blocked += attack_waves.get("blocked", 0)
         self.operations.update(record.get("operations", {}))
+        self.ip_addresses_breakdown.update(
+            record.get("ipAddresses", {}).get("breakdown", {})
+        )
+        self.user_agents_breakdown.update(
+            record.get("userAgents", {}).get("breakdown", {})
+        )
 
     def empty(self):
         if self.total_hits > 0 or self.rate_limited_hits > 0:
@@ -105,9 +104,6 @@ class Statistics:
             return False
         if len(self.operations) > 0:
             return False
+        if self.ip_addresses_breakdown or self.user_agents_breakdown:
+            return False
         return True
-
-
-def count_matches(breakdown, keys):
-    for key in keys:
-        breakdown[key] = breakdown.get(key, 0) + 1

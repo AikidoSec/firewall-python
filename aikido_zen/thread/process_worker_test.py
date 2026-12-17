@@ -28,7 +28,17 @@ def test_subscriber_reconnects_after_disconnect_and_applies_pushed_config():
     ipc = Mock()
     first, second = MagicMock(), MagicMock()
     first.recv_bytes.side_effect = [b"null", EOFError()]
-    second.recv_bytes.side_effect = [json.dumps(manager.conf.to_dict()), EOFError()]
+    lists = {
+        "blockedIPAddresses": [{"ips": ["1.2.3.4"]}],
+        "allowedIPAddresses": [],
+        "blockedUserAgents": "BadBot",
+    }
+    second.recv_bytes.side_effect = [
+        json.dumps({"firewall_lists": lists}),
+        json.dumps({"firewall_lists": {**lists, "userAgentDetails": [None]}}),
+        json.dumps(manager.conf.to_dict()),
+        EOFError(),
+    ]
 
     with patch.object(IPCClient, "get", side_effect=[ipc, ipc, None]), patch.object(
         process_worker, "Client"
@@ -43,6 +53,8 @@ def test_subscriber_reconnects_after_disconnect_and_applies_pushed_config():
     assert retry.call_count == 2
     assert ready.is_set()
     assert cache.is_user_blocked("user")
+    assert cache.firewall_lists.check_ip_blocklists("1.2.3.4", cache.stats)
+    assert cache.firewall_lists.check_user_agent("BadBot", cache.stats)
 
 
 def test_settings_are_applied_immediately_without_postponing_telemetry(monkeypatch):

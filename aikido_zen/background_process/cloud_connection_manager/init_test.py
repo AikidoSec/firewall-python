@@ -9,6 +9,7 @@ from aikido_zen.storage.users import Users
 from aikido_zen.storage.hostnames import Hostnames
 from aikido_zen.ratelimiting.rate_limiter import RateLimiter
 from aikido_zen.storage.statistics import Statistics
+from aikido_zen.thread.thread_cache import ThreadCache
 from . import CloudConnectionManager
 import aikido_zen.test_utils as test_utils
 
@@ -184,6 +185,8 @@ def test_first_poll_after_a_failed_start_loads_the_config_and_firewall_lists():
         }
     )
     manager = CloudConnectionManager(None, api, Token("AIK_TOKEN_TEST"), None)
+    worker = ThreadCache()
+    manager.subscriptions.publish_firewall_lists = worker.apply_firewall_lists
 
     with patch(
         "aikido_zen.background_process.realtime.get_config_last_updated_at",
@@ -195,7 +198,7 @@ def test_first_poll_after_a_failed_start_loads_the_config_and_firewall_lists():
         manager.start(event_scheduler=MagicMock())
 
     assert manager.conf.blocked_uids == {"blocked-user"}
-    assert manager.firewall_lists.is_blocked_ip("1.2.3.4")
+    assert worker.firewall_lists.check_ip_blocklists("1.2.3.4", worker.stats)
 
 
 @pytest.fixture
