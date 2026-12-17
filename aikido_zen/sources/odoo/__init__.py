@@ -25,6 +25,8 @@ def _call(func, instance, args, kwargs):
     finally:
         # Odoo ends its request here, so later work on this thread is not part of it.
         current_context.set(previous)
+        # previous is the outer context, and a handled exception can keep this frame.
+        del previous
 
 
 def _handle_request(func, args, kwargs):
