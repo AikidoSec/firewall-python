@@ -10,6 +10,7 @@ from aikido_zen.thread.thread_cache import ThreadCache
 @pytest.fixture
 def startup(monkeypatch):
     monkeypatch.setattr(loader, "atexit", Mock())
+    monkeypatch.setattr(loader, "os", Mock())
     context = object()
     monkeypatch.setattr(loader, "get_current_context", lambda: context)
     monkeypatch.setattr(loader.IPCClient, "get", Mock(return_value=Mock()))
@@ -29,7 +30,10 @@ def test_first_request_waits_once_even_if_the_agent_is_unavailable(startup):
         loader.load_worker(cache)
     worker.start.assert_called_once()
     ready.wait.assert_called_once_with(timeout=5)
-    loader.atexit.register.assert_called_once_with(cache.flush)
+    loader.atexit.register.assert_called_once_with(
+        loader.IPCClient.shutdown, cache.flush
+    )
+    loader.os.register_at_fork.assert_called_once_with(after_in_child=cache.after_fork)
 
 
 def test_forked_worker_resubscribes_without_waiting_for_new_settings(startup):
@@ -38,6 +42,15 @@ def test_forked_worker_resubscribes_without_waiting_for_new_settings(startup):
     cache.config.last_updated_at = 1
     cache.config_worker = Mock()
     cache.config_worker.is_alive.return_value = False
+    cache.stats.increment_total_hits()
+    cache.routes.increment_route({"method": "GET", "route": "/"})
+
+    with patch("atexit.unregister") as unregister:
+        cache.after_fork()
+    unregister.assert_called_once_with(loader.IPCClient.shutdown)
+    assert cache.stats.empty()
+    assert not cache.routes
+
     loader.load_worker(cache)
     worker.start.assert_called_once()
     assert cache.config_worker is worker
