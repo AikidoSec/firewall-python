@@ -1,23 +1,15 @@
 """Wraps starlette.applications for initial request_handler"""
 
-from aikido_zen.context import Context
-from ..functions.request_handler import request_handler
+from aikido_zen.context import Context, current_context
+from ..functions.request_handler import request_handler, outer_request_state
 from ...helpers.get_argument import get_argument
 from ...helpers.modify_arguments import modify_arguments
 from ...sinks import on_import, patch_function, before_modify_return
 
 
-def skip_post_response(scope):
-    request_state = scope.get("aikido_zen.request")
+def get_request_state(scope):
     # A Router can also run without a Starlette app around it, and then has no request state.
-    if request_state is not None:
-        request_state["skip_post_response"] = True
-
-
-def mark_route_matched(scope):
-    request_state = scope.get("aikido_zen.request")
-    if request_state is not None:
-        request_state["route_matched"] = True
+    return scope.get("aikido_zen.request", {})
 
 
 def _report_status(request_state, send):
@@ -39,6 +31,19 @@ def _report_status(request_state, send):
     return send_and_report
 
 
+async def _with_request_context(app_call, context, request_state):
+    # A middleware can run a second request inside this one, for example by calling the
+    # app again after call_next. The reset gives this request its own context back.
+    context_token = current_context.set(context)
+    state_token = outer_request_state.set(request_state)
+    try:
+        request_handler(stage="init")
+        return await app_call
+    finally:
+        outer_request_state.reset(state_token)
+        current_context.reset(context_token)
+
+
 @before_modify_return
 def _call(func, instance, args, kwargs):
     scope = get_argument(args, kwargs, 0, "scope")
@@ -51,13 +56,13 @@ def _call(func, instance, args, kwargs):
     scope["aikido_zen.request"] = request_state
 
     new_context = Context(req=scope, source="starlette")
-    new_context.set_as_current_context()
-    request_handler(stage="init")
     send = get_argument(args, kwargs, 2, "send")
     new_args, new_kwargs = modify_arguments(
         args, kwargs, 2, "send", _report_status(request_state, send)
     )
-    return func(*new_args, **new_kwargs)
+    return _with_request_context(
+        func(*new_args, **new_kwargs), new_context, request_state
+    )
 
 
 @on_import("starlette.applications", "starlette", version_requirement="0.16.0")
