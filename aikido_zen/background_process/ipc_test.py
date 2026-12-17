@@ -605,6 +605,26 @@ def test_async_calls_return_while_delivery_is_stalled_and_share_one_worker(
     assert all(call.args[0].timeout_in_sec == 5 for call in calls)
 
 
+def test_shutdown_flushes_directly_without_starting_a_sender(sender):
+    flush = Mock()
+    sender.shutdown(flush)
+    flush.assert_called_once_with(timeout_in_sec=1)
+    assert sender._thread is None
+
+
+def test_shutdown_flushes_on_the_sender_after_pending_events(sender):
+    ipc = module.IPCClient(("127.0.0.1", 1), b"fixture")
+    sent = []
+
+    def record(task):
+        sent.append((task, threading.current_thread()))
+
+    ipc.enqueue(lambda: record("event"))
+    ipc.shutdown(lambda: record("flush"))
+    assert sent == [("event", sender._thread), ("flush", sender._thread)]
+    assert not sender._thread.is_alive()
+
+
 def test_queue_full_drops_new_events_without_waiting(sender, caplog):
     class Payload:
         pass

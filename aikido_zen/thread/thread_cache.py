@@ -1,5 +1,7 @@
 """Exports class ThreadConfig"""
 
+import atexit
+
 from aikido_zen.background_process.ipc import IPCClient
 from aikido_zen.background_process.commands import sync_data
 from aikido_zen.background_process.packages import PackagesStore
@@ -58,7 +60,12 @@ class ThreadCache:
         self.ai_stats.clear()
         PackagesStore.clear()
 
-    def flush(self):
+    def after_fork(self):
+        atexit.unregister(IPCClient.shutdown)
+        self.routes.clear()
+        self._clear_synced_deltas()
+
+    def flush(self, timeout_in_sec=5):
         ipc = IPCClient.get()
         if not ipc:
             return
@@ -84,7 +91,7 @@ class ThreadCache:
             return
         payload["stats"] = self.stats.get_record()
         self._clear_synced_deltas()
-        ipc.send_message(sync_data.generate(payload))
+        ipc.send_message(sync_data.generate(payload, timeout_in_sec))
 
     def apply_config(self, data):
         config = ServiceConfig.from_dict(data)

@@ -82,6 +82,20 @@ class IPCClient:
             logger.debug("Could not enqueue event: %s", error)
             return {"success": False, "error": "unknown"}
 
+    @classmethod
+    def shutdown(cls, flush, timeout=1):
+        if cls._pid != os.getpid() or cls._thread is None:
+            flush(timeout_in_sec=timeout)
+            return
+
+        deadline = time.monotonic() + timeout
+        try:
+            cls._queue.put(flush, timeout=timeout)
+            cls._queue.put(None, timeout=max(0, deadline - time.monotonic()))
+        except Full:
+            return
+        cls._thread.join(timeout=deadline - time.monotonic())
+
     def send_message(self, message: Payload):
         try:
             if not self.key:

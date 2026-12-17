@@ -1,5 +1,6 @@
 import atexit
 import contextvars
+import os
 import threading
 
 from aikido_zen.background_process.ipc import IPCClient
@@ -34,8 +35,11 @@ def _start_worker(ipc, cache):
         daemon=True,
     )
     worker.start()
+    if cache.config_worker is None and hasattr(os, "register_at_fork"):
+        os.register_at_fork(after_in_child=cache.after_fork)
     cache.config_worker = worker
-    atexit.register(cache.flush)
+    atexit.unregister(IPCClient.shutdown)
+    atexit.register(IPCClient.shutdown, cache.flush)
     # Bound the first request's wait even if the agent is unavailable.
     if cache.config.last_updated_at <= 0:
         ready.wait(timeout=5)
