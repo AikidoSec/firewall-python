@@ -198,7 +198,7 @@ def test_first_poll_after_a_failed_start_loads_the_config_and_firewall_lists():
         manager.start(event_scheduler=MagicMock())
 
     assert manager.conf.blocked_uids == {"blocked-user"}
-    assert worker.firewall_lists.check_ip_blocklists("1.2.3.4", worker.stats)
+    assert worker.firewall_lists.get_ip_block_reason("1.2.3.4", worker.stats)
 
 
 @pytest.fixture

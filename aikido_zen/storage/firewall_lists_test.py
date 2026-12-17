@@ -16,8 +16,8 @@ def test_monitored_ip_matches_multiple_lists():
         }
     )
     stats = Statistics()
-    assert not lists.check_ip_blocklists("1.2.3.4", stats)
-    assert not lists.check_ip_blocklists("9.9.9.9", stats)
+    assert not lists.get_ip_block_reason("1.2.3.4", stats)
+    assert not lists.get_ip_block_reason("9.9.9.9", stats)
     assert stats.ip_addresses_breakdown == {"list1": 1, "list2": 1}
 
 
@@ -25,7 +25,7 @@ def test_monitored_ip_matches_multiple_lists():
 def test_unmatched_user_agent(ua):
     lists = FirewallLists({"monitoredUserAgents": "ClaudeBot|GPTBot"})
     stats = Statistics()
-    assert not lists.check_user_agent(ua, stats)
+    assert not lists.is_user_agent_blocked(ua, stats)
     assert stats.empty()
 
 
@@ -45,7 +45,7 @@ def test_monitored_user_agent(pattern, expected):
         }
     )
     stats = Statistics()
-    assert not lists.check_user_agent("claudebot/1.0", stats)
+    assert not lists.is_user_agent_blocked("claudebot/1.0", stats)
     assert stats.user_agents_breakdown == expected
 
 
@@ -55,5 +55,5 @@ def test_detail_timeout_keeps_a_blocking_match():
     pattern.search.side_effect = TimeoutError
     lists.user_agent_details = [("bot", pattern)]
 
-    assert lists.check_user_agent("BadBot", Statistics())
+    assert lists.is_user_agent_blocked("BadBot", Statistics())
     assert 0 < pattern.search.call_args.kwargs["timeout"] <= 0.02

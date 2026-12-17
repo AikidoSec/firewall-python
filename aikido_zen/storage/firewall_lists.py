@@ -35,7 +35,7 @@ class FirewallLists:
             or any(entry["iplist"].has(ip) for entry in self.allowed_ips)
         )
 
-    def check_ip_blocklists(self, ip, stats):
+    def get_ip_block_reason(self, ip, stats):
         keys = [entry["key"] for entry in self.monitored_ips if entry["iplist"].has(ip)]
         reason = None
         for entry in self.blocked_ips:
@@ -46,7 +46,7 @@ class FirewallLists:
             stats.on_ip_address_matches(keys)
         return reason
 
-    def check_user_agent(self, ua, stats):
+    def is_user_agent_blocked(self, ua, stats):
         if not isinstance(ua, str) or not ua:
             return False
         deadline = time.monotonic() + USER_AGENT_TIMEOUT

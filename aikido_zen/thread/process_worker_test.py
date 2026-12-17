@@ -53,8 +53,8 @@ def test_subscriber_reconnects_after_disconnect_and_applies_pushed_config():
     assert retry.call_count == 2
     assert ready.is_set()
     assert cache.is_user_blocked("user")
-    assert cache.firewall_lists.check_ip_blocklists("1.2.3.4", cache.stats)
-    assert cache.firewall_lists.check_user_agent("BadBot", cache.stats)
+    assert cache.firewall_lists.get_ip_block_reason("1.2.3.4", cache.stats)
+    assert cache.firewall_lists.is_user_agent_blocked("BadBot", cache.stats)
 
 
 def test_settings_are_applied_immediately_without_postponing_telemetry(monkeypatch):

@@ -37,15 +37,15 @@ def connection_manager(worker, lists):
 def test_update_firewall_lists_success(connection_manager, worker):
     update_firewall_lists(connection_manager)
     firewall_lists = worker.firewall_lists
-    assert firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
-    assert firewall_lists.check_ip_blocklists("192.168.1.2", worker.stats)
+    assert firewall_lists.get_ip_block_reason("192.168.1.1", worker.stats)
+    assert firewall_lists.get_ip_block_reason("192.168.1.2", worker.stats)
     assert firewall_lists.is_allowed_ip("8.8.8.8")
     assert firewall_lists.is_allowed_ip("9.9.9.50")
     assert firewall_lists.is_allowed_ip("192.168.2.50")
     assert not firewall_lists.is_allowed_ip("1.1.1.1")
-    assert firewall_lists.check_user_agent("bAdBoT test woop wop", worker.stats)
-    assert not firewall_lists.check_user_agent("", worker.stats)
-    assert not firewall_lists.check_user_agent(None, worker.stats)
+    assert firewall_lists.is_user_agent_blocked("bAdBoT test woop wop", worker.stats)
+    assert not firewall_lists.is_user_agent_blocked("", worker.stats)
+    assert not firewall_lists.is_user_agent_blocked(None, worker.stats)
 
 
 @pytest.mark.parametrize("field", ["allowedIPAddresses", "blockedIPAddresses"])
@@ -65,8 +65,8 @@ def test_failed_rebuild_keeps_all_lists(
     assert worker.firewall_lists is current
     assert not current.is_allowed_ip("1.1.1.1")
     assert current.is_allowed_ip("9.9.9.50")
-    assert current.check_ip_blocklists("192.168.1.1", worker.stats)
-    assert current.check_user_agent("BadBot", worker.stats)
+    assert current.get_ip_block_reason("192.168.1.1", worker.stats)
+    assert current.is_user_agent_blocked("BadBot", worker.stats)
 
 
 @pytest.mark.parametrize("invalid_network", ["not-a-network", "\udc80.1.1.1"])
@@ -83,11 +83,11 @@ def test_update_firewall_lists_skips_invalid_networks_and_logs_them(
     update_firewall_lists(connection_manager)
 
     assert "IP list new has 1 invalid network(s)" in caplog.text
-    assert worker.firewall_lists.check_ip_blocklists("10.0.0.1", worker.stats)
-    assert not worker.firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
+    assert worker.firewall_lists.get_ip_block_reason("10.0.0.1", worker.stats)
+    assert not worker.firewall_lists.get_ip_block_reason("192.168.1.1", worker.stats)
     assert worker.firewall_lists.is_allowed_ip("1.1.1.1")
-    assert worker.firewall_lists.check_user_agent("NewBot", worker.stats)
-    assert not worker.firewall_lists.check_user_agent("BadBot", worker.stats)
+    assert worker.firewall_lists.is_user_agent_blocked("NewBot", worker.stats)
+    assert not worker.firewall_lists.is_user_agent_blocked("BadBot", worker.stats)
 
 
 @pytest.mark.parametrize(
@@ -110,8 +110,8 @@ def test_update_firewall_lists_skips_an_allowlist_entry_without_ips(
     )
 
     assert worker.firewall_lists.is_allowed_ip("8.8.8.8")
-    assert worker.firewall_lists.check_ip_blocklists("10.0.0.1", worker.stats)
-    assert worker.firewall_lists.check_user_agent("NewBot", worker.stats)
+    assert worker.firewall_lists.get_ip_block_reason("10.0.0.1", worker.stats)
+    assert worker.firewall_lists.is_user_agent_blocked("NewBot", worker.stats)
 
 
 def test_update_firewall_lists_skips_an_allowlist_entry_with_only_invalid_ips(
@@ -140,12 +140,12 @@ def test_update_firewall_lists_keeps_all_lists_when_ips_is_not_a_list(
     update_firewall_lists(connection_manager)
 
     assert "IP list broken has no list of IPs" in caplog.text
-    assert worker.firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
-    assert not worker.firewall_lists.check_ip_blocklists("10.0.0.1", worker.stats)
+    assert worker.firewall_lists.get_ip_block_reason("192.168.1.1", worker.stats)
+    assert not worker.firewall_lists.get_ip_block_reason("10.0.0.1", worker.stats)
     assert worker.firewall_lists.is_allowed_ip("9.9.9.50")
     assert not worker.firewall_lists.is_allowed_ip("1.1.1.1")
-    assert worker.firewall_lists.check_user_agent("BadBot", worker.stats)
-    assert not worker.firewall_lists.check_user_agent("NewBot", worker.stats)
+    assert worker.firewall_lists.is_user_agent_blocked("BadBot", worker.stats)
+    assert not worker.firewall_lists.is_user_agent_blocked("NewBot", worker.stats)
 
 
 @pytest.mark.parametrize(
@@ -161,7 +161,7 @@ def test_update_firewall_lists_blocks_ips_from_a_list_without_description(
     worker.apply_firewall_lists({"blockedIPAddresses": [blocked_entry]})
 
     assert (
-        worker.firewall_lists.check_ip_blocklists("10.0.0.1", worker.stats)
+        worker.firewall_lists.get_ip_block_reason("10.0.0.1", worker.stats)
         == "a firewall list"
     )
 
@@ -173,9 +173,9 @@ def test_update_firewall_lists_without_ip_matcher(
 
     update_firewall_lists(connection_manager)
 
-    assert not worker.firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
+    assert not worker.firewall_lists.get_ip_block_reason("192.168.1.1", worker.stats)
     assert worker.firewall_lists.is_allowed_ip("1.1.1.1")
-    assert worker.firewall_lists.check_user_agent("BadBot", worker.stats)
+    assert worker.firewall_lists.is_user_agent_blocked("BadBot", worker.stats)
 
 
 @pytest.mark.parametrize("pattern", ["", "[abc"])
@@ -184,10 +184,24 @@ def test_invalid_or_empty_user_agent_still_applies_ip_lists(
 ):
     lists["blockedUserAgents"] = pattern
     update_firewall_lists(connection_manager)
-    assert worker.firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
-    assert worker.firewall_lists.check_ip_blocklists("192.168.1.2", worker.stats)
-    assert not worker.firewall_lists.check_user_agent("BadBot", worker.stats)
+    assert worker.firewall_lists.get_ip_block_reason("192.168.1.1", worker.stats)
+    assert worker.firewall_lists.get_ip_block_reason("192.168.1.2", worker.stats)
+    assert not worker.firewall_lists.is_user_agent_blocked("BadBot", worker.stats)
     assert worker.firewall_lists.blocked_user_agent_regex is None
+
+
+def test_invalid_pattern_clears_previous_user_agent_rule(
+    connection_manager, worker, lists
+):
+    update_firewall_lists(connection_manager)
+    assert worker.firewall_lists.is_user_agent_blocked("BadBot", worker.stats)
+
+    lists["blockedUserAgents"] = "[abc"
+    lists["blockedIPAddresses"] = [{"ips": ["8.8.8.8"]}]
+    update_firewall_lists(connection_manager)
+
+    assert not worker.firewall_lists.is_user_agent_blocked("BadBot", worker.stats)
+    assert worker.firewall_lists.get_ip_block_reason("8.8.8.8", worker.stats)
 
 
 @pytest.mark.parametrize("token, serverless", [(None, False), ("token", True)])
@@ -235,13 +249,13 @@ def test_update_firewall_lists_monitored_lists(
     update_firewall_lists(connection_manager)
     firewall_lists = worker.firewall_lists
 
-    assert not firewall_lists.check_ip_blocklists("9.9.9.9", worker.stats)
-    assert firewall_lists.check_ip_blocklists("1.2.3.4", worker.stats)
+    assert not firewall_lists.get_ip_block_reason("9.9.9.9", worker.stats)
+    assert firewall_lists.get_ip_block_reason("1.2.3.4", worker.stats)
     assert worker.stats.ip_addresses_breakdown == {
         "tor/exit_nodes": 1,
         "geoip/blocked": 1,
     }
-    assert not firewall_lists.check_user_agent(
+    assert not firewall_lists.is_user_agent_blocked(
         "Mozilla/5.0 (claudebot/1.0)", worker.stats
     )
     assert worker.stats.user_agents_breakdown == {"claudebot": 1}
@@ -251,7 +265,7 @@ def test_update_firewall_lists_without_monitored_lists(connection_manager, worke
     update_firewall_lists(connection_manager)
     firewall_lists = worker.firewall_lists
 
-    assert firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
+    assert firewall_lists.get_ip_block_reason("192.168.1.1", worker.stats)
     assert firewall_lists.monitored_ips == []
     assert firewall_lists.monitored_user_agent_regex is None
     assert firewall_lists.user_agent_details == []
@@ -266,7 +280,7 @@ def test_update_firewall_lists_invalid_monitored_user_agents(
     firewall_lists = worker.firewall_lists
 
     assert firewall_lists.monitored_user_agent_regex is None
-    assert firewall_lists.check_user_agent("GPTBot/1.0", worker.stats)
+    assert firewall_lists.is_user_agent_blocked("GPTBot/1.0", worker.stats)
     assert worker.stats.user_agents_breakdown == {"gptbot": 1}
 
 
@@ -286,11 +300,11 @@ def test_update_firewall_lists_drops_a_monitored_list_that_fails_to_build(
     update_firewall_lists(connection_manager)
 
     firewall_lists = worker.firewall_lists
-    assert firewall_lists.check_ip_blocklists("1.2.3.4", worker.stats)
-    assert not firewall_lists.check_ip_blocklists("192.168.1.1", worker.stats)
-    assert firewall_lists.check_user_agent("GPTBot", worker.stats)
+    assert firewall_lists.get_ip_block_reason("1.2.3.4", worker.stats)
+    assert not firewall_lists.get_ip_block_reason("192.168.1.1", worker.stats)
+    assert firewall_lists.is_user_agent_blocked("GPTBot", worker.stats)
     assert firewall_lists.monitored_ips == []
-    assert not firewall_lists.check_ip_blocklists("9.9.9.9", worker.stats)
+    assert not firewall_lists.get_ip_block_reason("9.9.9.9", worker.stats)
     assert worker.stats.ip_addresses_breakdown == {"geoip/blocked": 1}
     assert worker.stats.user_agents_breakdown == {"gptbot": 1}
 
@@ -303,7 +317,7 @@ def test_update_firewall_lists_skips_invalid_monitored_networks(
     update_firewall_lists(connection_manager)
 
     assert "IP list tor has 1 invalid network(s)" in caplog.text
-    assert not worker.firewall_lists.check_ip_blocklists("9.9.9.9", worker.stats)
+    assert not worker.firewall_lists.get_ip_block_reason("9.9.9.9", worker.stats)
     assert worker.stats.ip_addresses_breakdown == {"tor/exit_nodes": 1}
 
 
@@ -315,8 +329,8 @@ def test_update_firewall_lists_skips_a_monitored_entry_that_is_not_an_object(
     update_firewall_lists(connection_manager)
     firewall_lists = worker.firewall_lists
 
-    assert firewall_lists.check_ip_blocklists("1.2.3.4", worker.stats)
-    assert not firewall_lists.check_ip_blocklists("9.9.9.9", worker.stats)
+    assert firewall_lists.get_ip_block_reason("1.2.3.4", worker.stats)
+    assert not firewall_lists.get_ip_block_reason("9.9.9.9", worker.stats)
     assert worker.stats.ip_addresses_breakdown == {
         "tor/exit_nodes": 1,
         "geoip/blocked": 1,
