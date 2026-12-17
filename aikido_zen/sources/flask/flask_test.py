@@ -1,4 +1,5 @@
 import pytest
+from collections import deque
 import signal
 from unittest.mock import patch
 import aikido_zen.sources.flask
@@ -533,19 +534,60 @@ def test_file_a_function_file_wrapper_returns_reaches_the_server_unchanged(body_
     response.close()
 
 
-def test_body_of_a_mounted_wsgi_app_reaches_the_server_unchanged(body_app):
-    from werkzeug.middleware.dispatcher import DispatcherMiddleware
+@pytest.mark.parametrize(
+    "body", [[b"up"], (b"up",), deque([b"up"])], ids=["list", "tuple", "deque"]
+)
+def test_body_with_a_length_keeps_its_content_length(body_app, body):
+    from io import BytesIO
+    from wsgiref.handlers import SimpleHandler
     from werkzeug.test import EnvironBuilder
 
-    body = [b"up"]
-
-    def metrics(environ, start_response):
-        start_response("200 OK", [("Content-Length", "2")])
+    def wsgi_app(environ, start_response):
+        start_response("200 OK", [])
         return body
 
-    body_app.wsgi_app = DispatcherMiddleware(body_app.wsgi_app, {"/metrics": metrics})
-    environ = EnvironBuilder(path="/metrics").get_environ()
-    assert body_app(environ, lambda status, headers: None) is body
+    body_app.wsgi_app = wsgi_app
+    output = BytesIO()
+    environ = EnvironBuilder(path="/").get_environ()
+    SimpleHandler(BytesIO(), output, BytesIO(), environ).run(body_app)
+    assert b"Content-Length: 2" in output.getvalue()
+
+
+def test_body_without_a_length_reaches_the_server_without_one(body_app):
+    from werkzeug.test import EnvironBuilder
+
+    body_app.add_url_rule(
+        "/stream", "stream", lambda: body_app.response_class(iter([b"ok"]))
+    )
+    response = body_app(
+        EnvironBuilder(path="/stream").get_environ(), lambda *args: None
+    )
+    assert not hasattr(response, "__len__")
+    response.close()
+
+
+def test_list_body_subclass_runs_with_the_request_context(body_app):
+    from werkzeug.test import EnvironBuilder
+
+    seen = []
+
+    class Body(list):
+        def __iter__(self):
+            seen.append(get_current_context().route)
+            return super().__iter__()
+
+        def close(self):
+            seen.append(get_current_context().route)
+
+    def wsgi_app(environ, start_response):
+        start_response("200 OK", [])
+        return Body([b"ok"])
+
+    body_app.wsgi_app = wsgi_app
+    response = body_app(EnvironBuilder(path="/page").get_environ(), lambda *args: None)
+    assert list(response) == [b"ok"]
+    response.close()
+    assert seen == ["/page", "/page"]
 
 
 def test_body_whose_iteration_fails_is_still_closed(body_app):
