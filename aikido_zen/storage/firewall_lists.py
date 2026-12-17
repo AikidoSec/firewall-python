@@ -1,13 +1,9 @@
-import time
-
 import regex as re
 
 from aikido_zen.helpers import zen_internals
 from aikido_zen.helpers.ip_matcher import IPMatcher
 from aikido_zen.helpers.logging import logger
 from aikido_zen.helpers.net.is_private_ip import is_private_ip
-
-USER_AGENT_TIMEOUT = 0.02
 
 
 class FirewallLists:
@@ -49,25 +45,15 @@ class FirewallLists:
     def is_user_agent_blocked(self, ua, stats):
         if not isinstance(ua, str) or not ua:
             return False
-        deadline = time.monotonic() + USER_AGENT_TIMEOUT
 
-        def matches(pattern):
-            if not pattern:
-                return False
-            remaining = max(0, deadline - time.monotonic())
-            return pattern.search(ua, timeout=remaining) is not None
-
-        blocked = False
-        try:
-            blocked = matches(self.blocked_user_agent_regex)
-            if blocked or matches(self.monitored_user_agent_regex):
-                keys = [
-                    key for key, pattern in self.user_agent_details if matches(pattern)
-                ]
-                stats.on_user_agent_matches(keys)
-        except TimeoutError:
-            # A slow telemetry pattern must not undo a blocking match.
-            pass
+        block_pattern = self.blocked_user_agent_regex
+        monitor_pattern = self.monitored_user_agent_regex
+        blocked = bool(block_pattern and block_pattern.search(ua))
+        if blocked or (monitor_pattern and monitor_pattern.search(ua)):
+            keys = [
+                key for key, pattern in self.user_agent_details if pattern.search(ua)
+            ]
+            stats.on_user_agent_matches(keys)
         return blocked
 
 
