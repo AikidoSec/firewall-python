@@ -7,7 +7,10 @@ from .extract_query import extract_query_from_flask_request_and_save_data
 from .extract_view_args import extract_view_args_from_flask_request_and_save_data
 import aikido_zen.sources.functions.request_handler as funcs
 from aikido_zen.sources.functions.request_handler import pre_response as should_block
-from aikido_zen.sources.functions.response_with_context import keep_context_for_body
+from aikido_zen.sources.functions.response_with_context import (
+    keep_context_for_body,
+    record_file,
+)
 
 
 @before_modify_return
@@ -76,8 +79,9 @@ def _call(func, instance, args, kwargs):
 def _with_request_context(func, instance, args, kwargs):
     token = current_context.set(None)
     try:
-        response = _call(func, instance, args, kwargs)
         environ = get_argument(args, kwargs, 0, "environ")
+        record_file(environ)
+        response = _call(func, instance, args, kwargs)
         return keep_context_for_body(response, environ)
     finally:
         # Flask ends its request here, so later work on this thread is not part of it.

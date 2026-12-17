@@ -1,6 +1,15 @@
 from aikido_zen.context import current_context
 
 
+def record_file(environ):
+    """
+    uWSGI sends a file only when the body is the exact object its file_wrapper returned
+    """
+    file_wrapper = environ.get("wsgi.file_wrapper")
+    if file_wrapper is not None and not isinstance(file_wrapper, type):
+        environ["wsgi.file_wrapper"] = _RecordingFileWrapper(file_wrapper)
+
+
 def keep_context_for_body(response, environ):
     """
     The server reads and closes the body after the app returns, so each chunk and the
@@ -11,8 +20,10 @@ def keep_context_for_body(response, environ):
     if isinstance(file_wrapper, type):
         if isinstance(response, file_wrapper):
             return response
-    elif file_wrapper is not None and hasattr(response, "read"):
-        # uWSGI's file_wrapper is a function that returns the file itself.
+    elif (
+        isinstance(file_wrapper, _RecordingFileWrapper)
+        and response is file_wrapper.file
+    ):
         return response
     if hasattr(type(response), "__len__"):
         return _SizedResponseWithContext(response, current_context.get())
@@ -58,3 +69,13 @@ class _SizedResponseWithContext(_ResponseWithContext):
             return len(self._response)
         finally:
             current_context.reset(token)
+
+
+class _RecordingFileWrapper:
+    def __init__(self, file_wrapper):
+        self._file_wrapper = file_wrapper
+        self.file = None
+
+    def __call__(self, *args, **kwargs):
+        self.file = self._file_wrapper(*args, **kwargs)
+        return self.file

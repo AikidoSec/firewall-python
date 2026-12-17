@@ -516,15 +516,20 @@ def test_file_reaches_the_servers_file_wrapper_unchanged(body_app):
     response.close()
 
 
-def test_file_a_function_file_wrapper_returns_reaches_the_server_unchanged(body_app):
+@pytest.mark.parametrize(
+    "wrap", [lambda file: file, FileWrapper], ids=["file", "wrapper_without_read"]
+)
+def test_file_a_function_file_wrapper_returns_reaches_the_server_unchanged(
+    body_app, wrap
+):
     from flask import send_file
     from werkzeug.test import EnvironBuilder
 
     returned = []
 
     def file_wrapper(file, block_size=8192):
-        returned.append(file)
-        return file
+        returned.append(wrap(file))
+        return returned[0]
 
     body_app.add_url_rule("/file", "file", lambda: send_file(__file__))
     environ = EnvironBuilder(path="/file").get_environ()
@@ -534,7 +539,11 @@ def test_file_a_function_file_wrapper_returns_reaches_the_server_unchanged(body_
     response.close()
 
 
-@pytest.mark.parametrize("file_wrapper", [None, FileWrapper])
+@pytest.mark.parametrize(
+    "file_wrapper",
+    [None, FileWrapper, lambda file, block_size=8192: file],
+    ids=["no_file_wrapper", "file_wrapper_class", "file_wrapper_function"],
+)
 def test_readable_body_runs_with_the_request_context(body_app, file_wrapper):
     from werkzeug.test import EnvironBuilder
 
