@@ -1,6 +1,6 @@
 from aikido_zen.helpers.logging import logger
 from .extract_data_from_request import extract_data_from_request
-from .starlette_applications import skip_post_response
+from .starlette_applications import mark_route_matched, skip_post_response
 from ..functions.request_handler import request_handler
 from ...sinks import on_import, patch_function
 
@@ -32,6 +32,7 @@ def aik_route_func_wrapper(func):
             req = args[0]
             if not req:
                 return
+            mark_route_matched(req.scope)
             try:
                 await extract_data_from_request(req)
             except Exception as e:

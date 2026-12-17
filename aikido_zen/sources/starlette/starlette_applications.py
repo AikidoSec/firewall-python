@@ -14,6 +14,12 @@ def skip_post_response(scope):
         request_state["skip_post_response"] = True
 
 
+def mark_route_matched(scope):
+    request_state = scope.get("aikido_zen.request")
+    if request_state is not None:
+        request_state["route_matched"] = True
+
+
 def _report_status(request_state, send):
     async def send_and_report(message):
         # Zen's own block responses don't count as responses to a scanner.
@@ -21,7 +27,13 @@ def _report_status(request_state, send):
             message.get("type") == "http.response.start"
             and not request_state["skip_post_response"]
         ):
-            request_handler(stage="post_response", status_code=message.get("status", 0))
+            # A middleware can answer any path, for example with a redirect to HTTPS,
+            # and such a path is not one of the app's routes.
+            request_handler(
+                stage="post_response",
+                status_code=message.get("status", 0),
+                discover_route=request_state["route_matched"],
+            )
         await send(message)
 
     return send_and_report
@@ -35,7 +47,7 @@ def _call(func, instance, args, kwargs):
     if "aikido_zen.request" in scope:
         return  # A mounted app shares the request of the app around it, which set it up.
     # A middleware's shallow copy of the scope still holds this same dict.
-    request_state = {"skip_post_response": False}
+    request_state = {"skip_post_response": False, "route_matched": False}
     scope["aikido_zen.request"] = request_state
 
     new_context = Context(req=scope, source="starlette")

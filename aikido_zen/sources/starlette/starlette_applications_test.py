@@ -1,7 +1,10 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 
 from aikido_zen.context import current_context
-from . import starlette_applications
+from . import starlette_applications, starlette_routing
 
 
 @pytest.fixture(autouse=True)
@@ -59,7 +62,7 @@ async def test_the_status_of_a_response_is_reported(calls):
     assert sent == ["http.response.start", "http.response.body"]
     assert calls == [
         {"stage": "init"},
-        {"stage": "post_response", "status_code": 404},
+        {"stage": "post_response", "status_code": 404, "discover_route": False},
     ]
 
 
@@ -71,7 +74,7 @@ async def test_send_passed_by_name_is_wrapped_too(calls, by_position):
     assert sent == ["http.response.start", "http.response.body"]
     assert calls == [
         {"stage": "init"},
-        {"stage": "post_response", "status_code": 404},
+        {"stage": "post_response", "status_code": 404, "discover_route": False},
     ]
 
 
@@ -90,7 +93,7 @@ async def test_a_mounted_app_keeps_the_request_of_the_app_around_it(calls):
     assert contexts[0] is contexts[1]
     assert calls == [
         {"stage": "init"},
-        {"stage": "post_response", "status_code": 200},
+        {"stage": "post_response", "status_code": 200, "discover_route": False},
     ]
 
 
@@ -117,5 +120,30 @@ async def test_an_app_response_behind_a_scope_copy_is_reported(calls):
 
     assert calls == [
         {"stage": "init"},
-        {"stage": "post_response", "status_code": 403},
+        {"stage": "post_response", "status_code": 403, "discover_route": False},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_only_a_response_from_a_route_is_used_for_route_discovery(
+    calls, monkeypatch
+):
+    monkeypatch.setattr(starlette_routing, "extract_data_from_request", AsyncMock())
+    endpoint = starlette_routing.aik_route_func_wrapper(AsyncMock())
+
+    async def route(scope, receive, send):
+        await endpoint(SimpleNamespace(scope=scope))
+        await respond(200)(scope, receive, send)
+
+    async def copying_middleware(scope, receive, send):
+        await route(dict(scope), receive, send)
+
+    await call(copying_middleware, make_scope())
+    await call(respond(307), make_scope())
+
+    assert calls == [
+        {"stage": "init"},
+        {"stage": "post_response", "status_code": 200, "discover_route": True},
+        {"stage": "init"},
+        {"stage": "post_response", "status_code": 307, "discover_route": False},
     ]
