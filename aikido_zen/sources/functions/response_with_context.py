@@ -6,11 +6,13 @@ def keep_context_for_body(response, environ):
     The server reads and closes the body after the app returns, so each chunk and the
     close get the request's context back
     """
+    # Servers use sendfile only on the file object the app returned.
     file_wrapper = environ.get("wsgi.file_wrapper")
-    if hasattr(response, "read") or (
-        isinstance(file_wrapper, type) and isinstance(response, file_wrapper)
-    ):
-        # Servers use sendfile only on the file object the app returned.
+    if isinstance(file_wrapper, type):
+        if isinstance(response, file_wrapper):
+            return response
+    elif file_wrapper is not None and hasattr(response, "read"):
+        # uWSGI's file_wrapper is a function that returns the file itself.
         return response
     if hasattr(type(response), "__len__"):
         return _SizedResponseWithContext(response, current_context.get())
