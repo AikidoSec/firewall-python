@@ -51,4 +51,8 @@ class _ResponseWithContext:
 
 class _SizedResponseWithContext(_ResponseWithContext):
     def __len__(self):
-        return len(self._response)
+        token = current_context.set(self._context)
+        try:
+            return len(self._response)
+        finally:
+            current_context.reset(token)

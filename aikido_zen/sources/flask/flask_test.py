@@ -569,15 +569,19 @@ def test_body_without_a_length_reaches_the_server_without_one(body_app):
 def test_list_body_subclass_runs_with_the_request_context(body_app):
     from werkzeug.test import EnvironBuilder
 
-    seen = []
+    seen = {}
 
     class Body(list):
+        def __len__(self):
+            seen["len"] = get_current_context().route
+            return super().__len__()
+
         def __iter__(self):
-            seen.append(get_current_context().route)
+            seen["iter"] = get_current_context().route
             return super().__iter__()
 
         def close(self):
-            seen.append(get_current_context().route)
+            seen["close"] = get_current_context().route
 
     def wsgi_app(environ, start_response):
         start_response("200 OK", [])
@@ -585,9 +589,10 @@ def test_list_body_subclass_runs_with_the_request_context(body_app):
 
     body_app.wsgi_app = wsgi_app
     response = body_app(EnvironBuilder(path="/page").get_environ(), lambda *args: None)
+    assert len(response) == 1
     assert list(response) == [b"ok"]
     response.close()
-    assert seen == ["/page", "/page"]
+    assert seen == {"len": "/page", "iter": "/page", "close": "/page"}
 
 
 def test_body_whose_iteration_fails_is_still_closed(body_app):
