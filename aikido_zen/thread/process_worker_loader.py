@@ -1,3 +1,4 @@
+import atexit
 import contextvars
 import threading
 
@@ -34,6 +35,7 @@ def _start_worker(ipc, cache):
     )
     worker.start()
     cache.config_worker = worker
+    atexit.register(cache.flush)
     # Bound the first request's wait even if the agent is unavailable.
     if cache.config.last_updated_at <= 0:
         ready.wait(timeout=5)
