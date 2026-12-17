@@ -65,11 +65,11 @@ def pre_response():
         if not lists.is_allowed_ip(ip):
             return f"Your IP address is not allowed. (Your IP: {ip})", 403
 
-        reason = lists.check_ip_blocklists(ip, cache.stats)
+        reason = lists.get_ip_block_reason(ip, cache.stats)
         if reason:
             return f"Your IP address is blocked due to {reason} (Your IP: {ip})", 403
 
-    if lists.check_user_agent(context.get_user_agent(), cache.stats):
+    if lists.is_user_agent_blocked(context.get_user_agent(), cache.stats):
         msg = "You are not allowed to access this resource because you have been identified as a bot."
         return msg, 403
     return None
