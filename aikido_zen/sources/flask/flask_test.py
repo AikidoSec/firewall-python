@@ -548,6 +548,32 @@ def test_body_of_a_mounted_wsgi_app_reaches_the_server_unchanged(body_app):
     assert body_app(environ, lambda status, headers: None) is body
 
 
+def test_body_whose_iteration_fails_is_still_closed(body_app):
+    from werkzeug.test import EnvironBuilder
+
+    closed = []
+
+    class Body:
+        def __iter__(self):
+            raise RuntimeError("cannot iterate")
+
+        def close(self):
+            closed.append(True)
+
+    def wsgi_app(environ, start_response):
+        start_response("200 OK", [])
+        return Body()
+
+    body_app.wsgi_app = wsgi_app
+    response = body_app(EnvironBuilder(path="/").get_environ(), lambda *args: None)
+    with pytest.raises(RuntimeError):
+        try:
+            list(response)
+        finally:
+            response.close()
+    assert closed == [True]
+
+
 @pytest.mark.parametrize("status", [200, 404, 405, 308])
 @pytest.mark.parametrize("hooks", [False, True])
 def test_unused_body_is_not_read(body_app, status, hooks, monkeypatch):

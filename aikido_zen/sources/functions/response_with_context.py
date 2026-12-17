@@ -21,7 +21,7 @@ def keep_context_for_body(response, environ):
 class _ResponseWithContext:
     def __init__(self, response, context):
         self._response = response
-        self._chunks = iter(response)
+        self._chunks = None
         self._context = context
 
     def __iter__(self):
@@ -30,6 +30,8 @@ class _ResponseWithContext:
     def __next__(self):
         token = current_context.set(self._context)
         try:
+            if self._chunks is None:
+                self._chunks = iter(self._response)
             return next(self._chunks)
         finally:
             current_context.reset(token)
