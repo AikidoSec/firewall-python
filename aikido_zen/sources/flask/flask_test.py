@@ -1,5 +1,6 @@
 import pytest
 from collections import deque
+from wsgiref.util import FileWrapper
 import signal
 from unittest.mock import patch
 import aikido_zen.sources.flask
@@ -506,7 +507,6 @@ def test_request_whose_context_cannot_be_built_does_not_use_the_outer_one(body_a
 def test_file_reaches_the_servers_file_wrapper_unchanged(body_app):
     from flask import send_file
     from werkzeug.test import EnvironBuilder
-    from wsgiref.util import FileWrapper
 
     body_app.add_url_rule("/file", "file", lambda: send_file(__file__))
     environ = EnvironBuilder(path="/file").get_environ()
@@ -532,6 +532,37 @@ def test_file_a_function_file_wrapper_returns_reaches_the_server_unchanged(body_
     response = body_app(environ, lambda status, headers: None)
     assert response is returned[0]
     response.close()
+
+
+@pytest.mark.parametrize("file_wrapper", [None, FileWrapper])
+def test_readable_body_runs_with_the_request_context(body_app, file_wrapper):
+    from werkzeug.test import EnvironBuilder
+
+    seen = {}
+
+    class Body:
+        def read(self, size=-1):
+            return b"ok"
+
+        def __iter__(self):
+            seen["iter"] = get_current_context().route
+            yield b"ok"
+
+        def close(self):
+            seen["close"] = get_current_context().route
+
+    def wsgi_app(environ, start_response):
+        start_response("200 OK", [])
+        return Body()
+
+    body_app.wsgi_app = wsgi_app
+    environ = EnvironBuilder(path="/page").get_environ()
+    if file_wrapper:
+        environ["wsgi.file_wrapper"] = file_wrapper
+    response = body_app(environ, lambda *args: None)
+    assert list(response) == [b"ok"]
+    response.close()
+    assert seen == {"iter": "/page", "close": "/page"}
 
 
 @pytest.mark.parametrize(
