@@ -63,12 +63,16 @@ def aik_route_func_wrapper(func):
             import inspect
 
             is_async_callable = inspect.iscoroutinefunction
+        res = None
         if is_async_callable(func):
-            return await func(*args, **kwargs)
-        # `func` provided by the end-user is allowed to be both synchronous and asynchronous
-        # Here we convert sync functions in the same way the starlette codebase does to ensure
-        # there are no compatibility issues and the behaviour remains unchanged.
-        return await functools.partial(run_in_threadpool, func)(*args, **kwargs)
+            res = await func(*args, **kwargs)
+        else:
+            # `func` provided by the end-user is allowed to be both synchronous and asynchronous
+            # Here we convert sync functions in the same way the starlette codebase does to ensure
+            # there are no compatibility issues and the behaviour remains unchanged.
+            res = await functools.partial(run_in_threadpool, func)(*args, **kwargs)
+
+        return res
 
     return aikido_route_func
 
