@@ -187,7 +187,6 @@ def test_invalid_or_empty_user_agent_still_applies_ip_lists(
     assert worker.firewall_lists.get_ip_block_reason("192.168.1.1", worker.stats)
     assert worker.firewall_lists.get_ip_block_reason("192.168.1.2", worker.stats)
     assert not worker.firewall_lists.is_user_agent_blocked("BadBot", worker.stats)
-    assert worker.firewall_lists.blocked_user_agent_regex is None
 
 
 def test_invalid_pattern_clears_previous_user_agent_rule(
@@ -267,8 +266,8 @@ def test_update_firewall_lists_without_monitored_lists(connection_manager, worke
 
     assert firewall_lists.get_ip_block_reason("192.168.1.1", worker.stats)
     assert firewall_lists.monitored_ips == []
-    assert firewall_lists.monitored_user_agent_regex is None
-    assert firewall_lists.user_agent_details == []
+    assert not firewall_lists.is_user_agent_blocked("ClaudeBot", worker.stats)
+    assert not worker.stats.user_agents_breakdown
 
 
 def test_update_firewall_lists_invalid_monitored_user_agents(
@@ -279,7 +278,7 @@ def test_update_firewall_lists_invalid_monitored_user_agents(
     update_firewall_lists(connection_manager)
     firewall_lists = worker.firewall_lists
 
-    assert firewall_lists.monitored_user_agent_regex is None
+    assert not firewall_lists.is_user_agent_blocked("ClaudeBot", worker.stats)
     assert firewall_lists.is_user_agent_blocked("GPTBot/1.0", worker.stats)
     assert worker.stats.user_agents_breakdown == {"gptbot": 1}
 

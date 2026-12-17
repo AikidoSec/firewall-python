@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 import regex as re
 
 from aikido_zen.helpers import zen_internals
@@ -14,15 +16,9 @@ class FirewallLists:
         self.monitored_ips = parse_ip_entries(
             data.get("monitoredIPAddresses"), monitored=True
         )
-        self.blocked_user_agent_regex = compile_pattern(data.get("blockedUserAgents"))
-        self.monitored_user_agent_regex = compile_pattern(
-            data.get("monitoredUserAgents")
-        )
-        self.user_agent_details = []
-        for detail in data.get("userAgentDetails") or []:
-            pattern = compile_pattern(detail["pattern"])
-            if pattern:
-                self.user_agent_details.append((detail["key"], pattern))
+        self._match_user_agent = build_user_agent_matcher(data)
+        if self._match_user_agent:
+            self._cached_match = lru_cache(maxsize=256)(self._match_user_agent)
 
     def is_allowed_ip(self, ip):
         return (
@@ -43,18 +39,35 @@ class FirewallLists:
         return reason
 
     def is_user_agent_blocked(self, ua, stats):
-        if not isinstance(ua, str) or not ua:
+        if not self._match_user_agent or not isinstance(ua, str) or not ua:
             return False
 
-        block_pattern = self.blocked_user_agent_regex
-        monitor_pattern = self.monitored_user_agent_regex
-        blocked = bool(block_pattern and block_pattern.search(ua))
-        if blocked or (monitor_pattern and monitor_pattern.search(ua)):
-            keys = [
-                key for key, pattern in self.user_agent_details if pattern.search(ua)
-            ]
+        match = self._cached_match if len(ua) <= 512 else self._match_user_agent
+        blocked, keys = match(ua)
+        if keys:
             stats.on_user_agent_matches(keys)
         return blocked
+
+
+def build_user_agent_matcher(data):
+    block = compile_pattern(data.get("blockedUserAgents"))
+    monitor = compile_pattern(data.get("monitoredUserAgents"))
+    if not block and not monitor:
+        return None
+
+    details = []
+    for detail in data.get("userAgentDetails") or []:
+        pattern = compile_pattern(detail["pattern"])
+        if pattern:
+            details.append((detail["key"], pattern))
+
+    def match(ua):
+        blocked = bool(block and block.search(ua))
+        if blocked or (monitor and monitor.search(ua)):
+            return blocked, [key for key, pattern in details if pattern.search(ua)]
+        return False, None
+
+    return match
 
 
 def compile_pattern(pattern):
