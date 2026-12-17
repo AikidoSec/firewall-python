@@ -7,7 +7,10 @@ from aikido_zen.helpers.logging import logger
 from aikido_zen.sinks import after, before, on_import, patch_function
 import aikido_zen.sources.functions.request_handler as funcs
 from aikido_zen.sources.functions.request_handler import pre_response as should_block
-from aikido_zen.sources.functions.response_with_context import keep_context_for_body
+from aikido_zen.sources.functions.response_with_context import (
+    keep_context_for_body,
+    record_file,
+)
 
 from .extract_request import save_body, save_route_args, save_rpc_params
 
@@ -19,8 +22,9 @@ _reading_json = contextvars.ContextVar("aikido_zen_odoo_reading_json", default=F
 def _call(func, instance, args, kwargs):
     previous = current_context.get()
     try:
-        response = _handle_request(func, args, kwargs)
         environ = get_argument(args, kwargs, 0, "environ")
+        record_file(environ)
+        response = _handle_request(func, args, kwargs)
         return keep_context_for_body(response, environ)
     finally:
         # Odoo ends its request here, so later work on this thread is not part of it.

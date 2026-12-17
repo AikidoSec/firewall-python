@@ -7,6 +7,7 @@ import types
 import uuid
 import xmlrpc.client
 from weakref import ref
+from wsgiref.util import FileWrapper
 
 import pytest
 import werkzeug.exceptions
@@ -417,6 +418,24 @@ def test_streamed_body_runs_with_the_request_context(context, monkeypatch):
     assert list(response) == [b"chunk"]
     assert seen[1] is seen[0] is not context
     assert get_current_context() is context
+
+
+def test_file_a_function_file_wrapper_returns_reaches_the_server_unchanged(
+    monkeypatch,
+):
+    returned = []
+
+    def file_wrapper(file, block_size=8192):
+        returned.append(FileWrapper(file, block_size))
+        return returned[0]
+
+    def odoo_call(self, environ, start_response):
+        return environ["wsgi.file_wrapper"](io.BytesIO(b"file"))
+
+    environ = dict(ENVIRON, **{"wsgi.file_wrapper": file_wrapper})
+    response = _application(monkeypatch, odoo_call)(environ, lambda *args: None)
+
+    assert response is returned[0]
 
 
 def test_context_is_restored_when_closing_the_response_fails(context, monkeypatch):
