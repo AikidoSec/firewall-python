@@ -458,6 +458,26 @@ def test_context_is_released_when_odoo_handles_an_error(context, monkeypatch):
     assert seen[0]() is None
 
 
+def test_outer_context_is_released_after_a_nested_odoo_error(context, monkeypatch):
+    outer_contexts = []
+
+    def odoo_call(self, environ, start_response):
+        if environ["PATH_INFO"] == "/inner":
+            try:
+                raise werkzeug.exceptions.NotFound()
+            except werkzeug.exceptions.NotFound as exc:
+                exc.error_response = exc
+                return exc.error_response(environ, start_response)
+        outer_contexts.append(ref(get_current_context()))
+        self(dict(ENVIRON, PATH_INFO="/inner"), start_response).close()
+        return [b"ok"]
+
+    application = _application(monkeypatch, odoo_call)
+    application(dict(ENVIRON, PATH_INFO="/outer"), lambda *args: None).close()
+
+    assert outer_contexts[0]() is None
+
+
 def test_previous_context_is_cleared_when_zen_cannot_build_one(context, monkeypatch):
     seen = []
 
