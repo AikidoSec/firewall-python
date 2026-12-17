@@ -7,14 +7,13 @@ def keep_context_for_body(response, environ):
     close get the request's context back
     """
     file_wrapper = environ.get("wsgi.file_wrapper")
-    if (
-        isinstance(response, (list, tuple))
-        or hasattr(response, "read")
-        or (isinstance(file_wrapper, type) and isinstance(response, file_wrapper))
+    if hasattr(response, "read") or (
+        isinstance(file_wrapper, type) and isinstance(response, file_wrapper)
     ):
-        # No app code runs while these are sent, and servers use sendfile or the length
-        # only on the object the app returned.
+        # Servers use sendfile only on the file object the app returned.
         return response
+    if hasattr(type(response), "__len__"):
+        return _SizedResponseWithContext(response, current_context.get())
     return _ResponseWithContext(response, current_context.get())
 
 
@@ -48,3 +47,8 @@ class _ResponseWithContext:
             close()
         finally:
             current_context.reset(token)
+
+
+class _SizedResponseWithContext(_ResponseWithContext):
+    def __len__(self):
+        return len(self._response)
