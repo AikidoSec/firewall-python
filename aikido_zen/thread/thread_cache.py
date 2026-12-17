@@ -5,7 +5,9 @@ from aikido_zen.background_process.commands import sync_data
 from aikido_zen.background_process.packages import PackagesStore
 from aikido_zen.background_process.routes import Routes
 from aikido_zen.background_process.service_config import ServiceConfig
+from aikido_zen.helpers.logging import logger
 from aikido_zen.storage.ai_statistics import AIStatistics
+from aikido_zen.storage.firewall_lists import FirewallLists
 from aikido_zen.storage.hostnames import Hostnames
 from aikido_zen.storage.statistics import Statistics
 from aikido_zen.storage.users import Users
@@ -39,6 +41,7 @@ class ThreadCache:
     def reset(self):
         """Empties out all values of the cache"""
         self.routes = Routes(max_size=1000)
+        self.firewall_lists = FirewallLists()
         self.config = ServiceConfig(
             endpoints=[],
             blocked_uids=set(),
@@ -85,6 +88,12 @@ class ThreadCache:
         payload["stats"] = self.stats.get_record()
         self._clear_synced_deltas()
         ipc.send_message(sync_data.generate(payload))
+
+    def apply_firewall_lists(self, data):
+        try:
+            self.firewall_lists = FirewallLists(data)
+        except Exception as error:
+            logger.error("Zen failed to update the firewall lists: %s", error)
 
     def apply_config(self, data):
         config = ServiceConfig.from_dict(data)

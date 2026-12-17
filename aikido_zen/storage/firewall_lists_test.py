@@ -1,50 +1,59 @@
+from unittest.mock import Mock
+
+import pytest
+
 from .firewall_lists import FirewallLists
+from .statistics import Statistics
 
 
 def test_monitored_ip_matches_multiple_lists():
-    firewall_lists = FirewallLists()
-    firewall_lists.set_monitored_ips(
-        [
-            {"key": "list1", "source": "s", "description": "d", "ips": ["1.2.3.0/24"]},
-            {"key": "list2", "source": "s", "description": "d", "ips": ["1.2.3.4"]},
-        ]
+    lists = FirewallLists(
+        {
+            "monitoredIPAddresses": [
+                {"key": "list1", "ips": ["1.2.3.0/24"]},
+                {"key": "list2", "ips": ["1.2.3.4"]},
+            ]
+        }
     )
-    assert firewall_lists.get_matching_monitored_ip_list_keys("1.2.3.4") == [
-        "list1",
-        "list2",
-    ]
-    assert firewall_lists.get_matching_monitored_ip_list_keys("9.9.9.9") == []
+    stats = Statistics()
+    assert not lists.check_ip_blocklists("1.2.3.4", stats)
+    assert not lists.check_ip_blocklists("9.9.9.9", stats)
+    assert stats.ip_addresses_breakdown == {"list1": 1, "list2": 1}
 
 
-def test_monitored_user_agent():
-    firewall_lists = FirewallLists()
-    assert not firewall_lists.is_monitored_user_agent("ClaudeBot")
-    assert not firewall_lists.is_monitored_user_agent("")
-    assert not firewall_lists.is_monitored_user_agent(None)
-
-    firewall_lists.set_monitored_user_agents("ClaudeBot|GPTBot")
-    assert firewall_lists.is_monitored_user_agent("claudebot/1.0")
-    assert not firewall_lists.is_monitored_user_agent("curl/8.0")
-
-    firewall_lists.set_monitored_user_agents("")
-    assert not firewall_lists.is_monitored_user_agent("ClaudeBot/1.0")
+@pytest.mark.parametrize("ua", ["curl/8.0", "", None])
+def test_unmatched_user_agent(ua):
+    lists = FirewallLists({"monitoredUserAgents": "ClaudeBot|GPTBot"})
+    stats = Statistics()
+    assert not lists.check_user_agent(ua, stats)
+    assert stats.empty()
 
 
-def test_user_agent_details_skip_invalid_pattern():
-    firewall_lists = FirewallLists()
-    firewall_lists.set_user_agent_details(
-        [
-            {"key": "broken", "pattern": "["},
-            {"key": "claudebot", "pattern": "ClaudeBot"},
-            {"key": "gptbot", "pattern": "GPTBot"},
-        ]
+@pytest.mark.parametrize(
+    "pattern, expected",
+    [(None, {}), ("", {}), ("[abc", {}), ("ClaudeBot|GPTBot", {"claudebot": 1})],
+)
+def test_monitored_user_agent(pattern, expected):
+    lists = FirewallLists(
+        {
+            "monitoredUserAgents": pattern,
+            "userAgentDetails": [
+                {"key": "broken", "pattern": "["},
+                {"key": "claudebot", "pattern": "ClaudeBot"},
+                {"key": "gptbot", "pattern": "GPTBot"},
+            ],
+        }
     )
-    assert firewall_lists.get_matching_user_agent_keys("ClaudeBot/1.0") == ["claudebot"]
-    assert firewall_lists.get_matching_user_agent_keys("curl/8.0") == []
+    stats = Statistics()
+    assert not lists.check_user_agent("claudebot/1.0", stats)
+    assert stats.user_agents_breakdown == expected
 
 
-def test_invalid_monitored_user_agent_pattern_is_skipped():
-    firewall_lists = FirewallLists()
-    firewall_lists.set_monitored_user_agents("ClaudeBot")
-    firewall_lists.set_monitored_user_agents("[abc")
-    assert not firewall_lists.is_monitored_user_agent("ClaudeBot/1.0")
+def test_detail_timeout_keeps_a_blocking_match():
+    lists = FirewallLists({"blockedUserAgents": "BadBot"})
+    pattern = Mock()
+    pattern.search.side_effect = TimeoutError
+    lists.user_agent_details = [("bot", pattern)]
+
+    assert lists.check_user_agent("BadBot", Statistics())
+    assert 0 < pattern.search.call_args.kwargs["timeout"] <= 0.02

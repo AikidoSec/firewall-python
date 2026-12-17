@@ -1,18 +1,10 @@
-import inspect
-
 import pytest
 from unittest.mock import patch, MagicMock
 from aikido_zen.thread.thread_cache import get_cache, ThreadCache
 from .request_handler import request_handler
-from ...background_process.commands import check_firewall_lists
 from ...background_process.service_config import ServiceConfig
 from ...context import Context, current_context
 from ...helpers.headers import Headers
-from ...storage.firewall_lists import FirewallLists
-from ...storage.statistics import Statistics
-from ...vulnerabilities.attack_wave_detection.attack_wave_detector import (
-    AttackWaveDetector,
-)
 
 
 @pytest.fixture
@@ -37,26 +29,6 @@ def run_around_tests():
     yield
     get_cache().reset()
     current_context.set(None)
-
-
-class MyMockComms:
-    def __init__(self):
-        self.key = None
-        self.firewall_lists = FirewallLists()
-        self.conn_manager = MagicMock()
-        self.conn_manager.firewall_lists = self.firewall_lists
-        self.conn_manager.statistics = Statistics()
-        self.conn_manager.attack_wave_detector = AttackWaveDetector()
-        self.attacks = []
-
-    def send_message(self, message):
-        if message.identifier != "CHECK_FIREWALL_LISTS":
-            return {"success": False}
-        res = check_firewall_lists.process(self.conn_manager, message.request, None)
-        return {
-            "success": True,
-            "data": res,
-        }
 
 
 def test_post_response_useful_route(mock_context):
@@ -212,27 +184,11 @@ def create_service_config():
     return config
 
 
-def patch_firewall_lists(func):
-    def wrapper(*args, **kwargs):
-        with patch("aikido_zen.background_process.ipc.IPCClient.get") as mock_ipc:
-            ipc = MyMockComms()
-            mock_ipc.return_value = ipc
-
-            sig = inspect.signature(func)
-            if "attacks" in sig.parameters:
-                kwargs["attacks"] = ipc.attacks
-            if "firewall_lists" in sig.parameters:
-                kwargs["firewall_lists"] = ipc.firewall_lists
-            if "statistics" in sig.parameters:
-                kwargs["statistics"] = ipc.conn_manager.statistics
-
-            return func(*args, **kwargs)
-
-    return wrapper
+def blocklist(*ips):
+    return [{"description": "Blocked for testing", "ips": list(ips)}]
 
 
-@patch_firewall_lists
-def test_bypassed_ip_skips_all_checks(firewall_lists):
+def test_bypassed_ip_skips_all_checks():
     set_context("192.168.1.1")
     config = ServiceConfig(
         endpoints=[
@@ -249,342 +205,204 @@ def test_bypassed_ip_skips_all_checks(firewall_lists):
         received_any_stats=False,
     )
     get_cache().config = config
-    firewall_lists.set_blocked_ips(
-        [
-            {
-                "source": "test",
-                "description": "Blocked for testing",
-                "ips": ["192.168.1.1"],
-            }
-        ]
-    )
-    firewall_lists.set_allowed_ips(
-        [
-            {
-                "source": "test",
-                "description": "Allowed ranges",
-                "ips": ["4.4.4.0/24"],
-            }
-        ]
+    get_cache().apply_firewall_lists(
+        {
+            "blockedIPAddresses": blocklist("192.168.1.1"),
+            "allowedIPAddresses": [{"ips": ["4.4.4.0/24"]}],
+        }
     )
 
-    # Act
     result = request_handler("pre_response")
 
     assert result is None
 
 
-@patch_firewall_lists
-def test_blocked_ip(firewall_lists):
-    # Arrange
-    firewall_lists.set_blocked_ips(
-        [
-            {
-                "source": "test",
-                "description": "Blocked for testing",
-                "ips": ["192.168.1.1"],
-            }
-        ]
-    )
+def test_blocked_ip():
+    get_cache().apply_firewall_lists({"blockedIPAddresses": blocklist("192.168.1.1")})
     set_context("192.168.1.1")
     config = create_service_config()
     config.endpoints[0]["allowedIPAddresses"] = []  # Clear allowed ips for endpoint
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result == (
         "Your IP address is blocked due to Blocked for testing (Your IP: 192.168.1.1)",
         403,
     )
 
 
-@patch_firewall_lists
-def test_allowed_ip(firewall_lists):
-    # Arrange
+def test_allowed_ip():
     set_context("1.1.1.1")
-    firewall_lists.set_blocked_ips(
-        [
-            {
-                "source": "test",
-                "description": "Blocked for testing",
-                "ips": ["192.168.1.1"],
-            }
-        ]
-    )
+    get_cache().apply_firewall_lists({"blockedIPAddresses": blocklist("192.168.1.1")})
 
-    # Act
-    result = request_handler("pre_response")
+    with patch("aikido_zen.background_process.ipc.IPCClient.get") as get_ipc:
+        get_ipc.return_value.key = None
+        result = request_handler("pre_response")
+        get_ipc.return_value.send_message.assert_not_called()
 
-    # Assert
     assert result is None
 
 
 def test_invalid_context():
-    # Arrange
     create_service_config()
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result is None
 
 
-@patch_firewall_lists
-def test_not_allowed_ip(firewall_lists):
-    # Arrange
+def test_not_allowed_ip():
     set_context("192.168.1.3")
     create_service_config()
-    blocked_ips = [
-        {"source": "test", "description": "Blocked for testing", "ips": ["192.168.1.1"]}
-    ]
-    firewall_lists.set_blocked_ips(blocked_ips)
+    get_cache().apply_firewall_lists({"blockedIPAddresses": blocklist("192.168.1.1")})
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result == (
         "Your IP address is not allowed to access this resource. (Your IP: 192.168.1.3)",
         403,
     )
 
 
-@patch_firewall_lists
-def test_ip_allowed_by_endpoint(firewall_lists):
-    # Arrange
+def test_ip_allowed_by_endpoint():
     set_context("2.2.2.2")  # This IP is in the allowed list
-    blocked_ips = [
-        {"source": "test", "description": "Blocked for testing", "ips": ["192.168.1.1"]}
-    ]
-    firewall_lists.set_blocked_ips(blocked_ips)
+    get_cache().apply_firewall_lists({"blockedIPAddresses": blocklist("192.168.1.1")})
     create_service_config()
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result is None  # Should be allowed since it's in the allowed list
 
 
-@patch_firewall_lists
-def test_ip_not_allowed_by_endpoint(firewall_lists):
-    # Arrange
+def test_ip_not_allowed_by_endpoint():
     set_context("4.4.4.4")  # Not in the allowed list
-    blocked_ips = [
-        {"source": "test", "description": "Blocked for testing", "ips": ["192.168.1.1"]}
-    ]
-    firewall_lists.set_blocked_ips(blocked_ips)
-    config = create_service_config()
+    get_cache().apply_firewall_lists({"blockedIPAddresses": blocklist("192.168.1.1")})
+    create_service_config()
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result == (
         "Your IP address is not allowed to access this resource. (Your IP: 4.4.4.4)",
         403,
     )
 
 
-@patch_firewall_lists
-def test_first_checks_resource_blocked(firewall_lists):
-    # Arrange
-    set_context("192.168.1.1")  # This IP is blocked
+def test_first_checks_resource_blocked():
+    set_context("192.168.1.1")
     create_service_config()
-    blocked_ips = [
-        {
-            "source": "test",
-            "description": "Blocked for testing",
-            "ips": ["192.168.1.1", "192.168.1.2"],
-        }
-    ]
-    firewall_lists.set_blocked_ips(blocked_ips)
+    get_cache().apply_firewall_lists(
+        {"blockedIPAddresses": blocklist("192.168.1.1", "192.168.1.2")}
+    )
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result == (
         "Your IP address is not allowed to access this resource. (Your IP: 192.168.1.1)",
         403,
     )
 
 
-@patch_firewall_lists
-def test_allowed_for_endpoint_but_blocked(firewall_lists):
-    # Arrange
-    set_context("1.1.1.1")  # This IP is blocked
+def test_allowed_for_endpoint_but_blocked():
+    set_context("1.1.1.1")
     create_service_config()
-    blocked_ips = [
-        {
-            "source": "test",
-            "description": "Blocked for testing",
-            "ips": ["192.168.1.1", "192.168.1.2", "1.1.1.0/24"],
-        }
-    ]
-    firewall_lists.set_blocked_ips(blocked_ips)
+    get_cache().apply_firewall_lists(
+        {"blockedIPAddresses": blocklist("192.168.1.1", "192.168.1.2", "1.1.1.0/24")}
+    )
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result == (
         "Your IP address is blocked due to Blocked for testing (Your IP: 1.1.1.1)",
         403,
     )
 
 
-@patch_firewall_lists
-def test_allowed_for_endpoint_but_not_in_allowlist_and_blocked(firewall_lists):
-    # Arrange
-    set_context("1.1.1.1")  # This IP is blocked
+def test_allowed_for_endpoint_but_not_in_allowlist_and_blocked():
+    set_context("1.1.1.1")
     create_service_config()
-    firewall_lists.set_blocked_ips(
-        [
-            {
-                "source": "test",
-                "description": "Blocked for testing",
-                "ips": ["192.168.1.1", "192.168.1.2", "1.1.1.0/24"],
-            }
-        ]
-    )
-    firewall_lists.set_allowed_ips(
-        [
-            {
-                "source": "test",
-                "description": "Allowed ranges",
-                "ips": ["4.4.4.0/24"],
-            }
-        ]
+    get_cache().apply_firewall_lists(
+        {
+            "blockedIPAddresses": blocklist("192.168.1.1", "192.168.1.2", "1.1.1.0/24"),
+            "allowedIPAddresses": [{"ips": ["4.4.4.0/24"]}],
+        }
     )
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result == (
         "Your IP address is not allowed. (Your IP: 1.1.1.1)",
         403,
     )
 
 
-@patch_firewall_lists
-def test_allowed_for_endpoint_but_not_in_allowlist_not_blocked(firewall_lists):
-    # Arrange
-    set_context("1.1.1.1")  # This IP is blocked
+def test_allowed_for_endpoint_but_not_in_allowlist_not_blocked():
+    set_context("1.1.1.1")
     create_service_config()
-    firewall_lists.set_allowed_ips(
-        [
-            {
-                "source": "test",
-                "description": "Allowed ranges",
-                "ips": ["4.4.4.0/24"],
-            }
-        ]
-    )
+    get_cache().apply_firewall_lists({"allowedIPAddresses": [{"ips": ["4.4.4.0/24"]}]})
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result == (
         "Your IP address is not allowed. (Your IP: 1.1.1.1)",
         403,
     )
 
 
-@patch_firewall_lists
-def test_allowed_for_endpoint_and_in_allowlist(firewall_lists):
-    # Arrange
-    set_context("1.1.1.1")  # This IP is blocked
+def test_allowed_for_endpoint_and_in_allowlist():
+    set_context("1.1.1.1")
     create_service_config()
-    firewall_lists.set_allowed_ips(
-        [
-            {
-                "source": "test",
-                "description": "Allowed ranges",
-                "ips": ["1.1.1.0/24"],
-            }
-        ]
-    )
+    get_cache().apply_firewall_lists({"allowedIPAddresses": [{"ips": ["1.1.1.0/24"]}]})
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result is None
 
 
-@patch_firewall_lists
-def test_allowed_for_endpoint_in_allowlist_but_blocked(firewall_lists):
-    # Arrange
-    set_context("1.1.1.1")  # This IP is blocked
+def test_allowed_for_endpoint_in_allowlist_but_blocked():
+    set_context("1.1.1.1")
     create_service_config()
-    firewall_lists.set_blocked_ips(
-        [
-            {
-                "source": "test",
-                "description": "Blocked for testing",
-                "ips": ["192.168.1.1", "192.168.1.2", "1.1.1.0/24"],
-            }
-        ]
-    )
-    firewall_lists.set_allowed_ips(
-        [
-            {
-                "source": "test",
-                "description": "Allowed ranges",
-                "ips": ["1.1.1.0/24"],
-            }
-        ]
+    get_cache().apply_firewall_lists(
+        {
+            "blockedIPAddresses": blocklist("192.168.1.1", "192.168.1.2", "1.1.1.0/24"),
+            "allowedIPAddresses": [{"ips": ["1.1.1.0/24"]}],
+        }
     )
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result == (
         "Your IP address is blocked due to Blocked for testing (Your IP: 1.1.1.1)",
         403,
     )
 
 
-@patch_firewall_lists
-def test_allowed_for_endpoint_and_in_allowlist_but_is_bot(firewall_lists):
-    # Arrange
+def test_allowed_for_endpoint_and_in_allowlist_but_is_bot():
     set_context("1.1.1.1", "Test_be bot")
     create_service_config()
-    firewall_lists.set_blocked_user_agents("test_ua|test_be")
+    get_cache().apply_firewall_lists({"blockedUserAgents": "test_ua|test_be"})
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result == (
         "You are not allowed to access this resource because you have been identified as a bot.",
         403,
     )
 
 
-@patch_firewall_lists
-def test_allowed_for_endpoint_and_in_allowlist_but_is_bot_2(firewall_lists):
-    # Arrange
+def test_allowed_for_endpoint_and_in_allowlist_but_is_bot_2():
     set_context(
         "1.1.1.1",
         "Mozilla/5.0 (compatible; Bytespider/1.0; +http://bytespider.com/bot.html)",
     )
     create_service_config()
-    firewall_lists.set_blocked_user_agents(
-        "AI2Bot|Applebot-Extended|Bytespider|CCBot|ClaudeBot|cohere-training-data-crawler|Diffbot|Google-Extended|GPTBot|Kangaroo Bot|meta-externalagent|anthropic-ai|omgili|PanguBot|Webzio-Extended|Timpibot|img2dataset|ImagesiftBot|archive.org_bot"
+    get_cache().apply_firewall_lists(
+        {
+            "blockedUserAgents": "AI2Bot|Applebot-Extended|Bytespider|CCBot|ClaudeBot|cohere-training-data-crawler|Diffbot|Google-Extended|GPTBot|Kangaroo Bot|meta-externalagent|anthropic-ai|omgili|PanguBot|Webzio-Extended|Timpibot|img2dataset|ImagesiftBot|archive.org_bot"
+        }
     )
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result == (
         "You are not allowed to access this resource because you have been identified as a bot.",
         403,
@@ -594,56 +412,23 @@ def test_allowed_for_endpoint_and_in_allowlist_but_is_bot_2(firewall_lists):
 
     result = request_handler("pre_response")
 
-    # Assert
     assert result == (
         "You are not allowed to access this resource because you have been identified as a bot.",
         403,
     )
 
 
-@patch_firewall_lists
-def test_allowed_for_endpoint_and_in_allowlist_bots_are_set_but_is_not_bot(
-    firewall_lists,
-):
-    # Arrange
+def test_allowed_for_endpoint_and_in_allowlist_bots_are_set_but_is_not_bot():
     set_context("1.1.1.1", "Test_u4 bot")
     create_service_config()
-    firewall_lists.set_blocked_user_agents("test_ua|test_be")
+    get_cache().apply_firewall_lists({"blockedUserAgents": "test_ua|test_be"})
 
-    # Act
     result = request_handler("pre_response")
 
-    # Assert
     assert result is None
 
 
-"""
-config.set_blocked_ips(
-        [
-            {
-                "source": "geoip",
-                "description": "description",
-                "ips": [
-                    "1.2.3.4",
-                    "192.168.2.1/24",
-                    "fd00:1234:5678:9abc::1",
-                    "fd00:3234:5678:9abc::1/64",
-                    "5.6.7.8/32",
-                ],
-            }
-        ]
-    )
-
-    assert config.is_blocked_ip("fd00:3234:5678:9abc::1") is "description"
-    assert config.is_blocked_ip("fd00:3234:5678:9abc::2") is "description"
-    assert config.is_blocked_ip("5.6.7.8") is "description"
-    assert config.is_blocked_ip("1.2") is False
-"""
-
-
-@patch_firewall_lists
-def test_multiple_blocked(firewall_lists):
-    # Arrange
+def test_multiple_blocked():
     blocked_ips = [
         {
             "source": "geoip",
@@ -657,7 +442,7 @@ def test_multiple_blocked(firewall_lists):
             ],
         }
     ]
-    firewall_lists.set_blocked_ips(blocked_ips)
+    get_cache().apply_firewall_lists({"blockedIPAddresses": blocked_ips})
 
     set_context("1.2.3.4")
     assert request_handler("pre_response")[0].startswith("Your IP address is blocked")
@@ -680,8 +465,7 @@ def test_multiple_blocked(firewall_lists):
     assert request_handler("pre_response") is None
 
 
-@patch_firewall_lists
-def test_attack_wave_detection_in_post_response(firewall_lists):
+def test_attack_wave_detection_in_post_response():
     """Test attack wave detection happens in post_response stage"""
     set_context("1.1.1.1", route="/.env")
     create_service_config()
@@ -733,8 +517,7 @@ def test_attack_wave_detection_in_post_response(firewall_lists):
     }
 
 
-@patch_firewall_lists
-def test_attack_wave_detection_threshold_not_reached(firewall_lists):
+def test_attack_wave_detection_threshold_not_reached():
     """Test attack wave detection when threshold is not reached"""
     set_context("2.2.2.2", route="/test")
     create_service_config()
@@ -760,8 +543,7 @@ def test_attack_wave_detection_threshold_not_reached(firewall_lists):
     }
 
 
-@patch_firewall_lists
-def test_attack_wave_detection_with_cooldown(firewall_lists):
+def test_attack_wave_detection_with_cooldown():
     """Test attack wave detection respects cooldown period"""
     set_context("3.3.3.3", route="/.env")
     create_service_config()
@@ -796,8 +578,7 @@ def test_attack_wave_detection_with_cooldown(firewall_lists):
     }
 
 
-@patch_firewall_lists
-def test_attack_wave_detection_no_context(firewall_lists):
+def test_attack_wave_detection_no_context():
     """Test attack wave detection when there is no context"""
     create_service_config()
 
@@ -815,8 +596,7 @@ def test_attack_wave_detection_no_context(firewall_lists):
     }
 
 
-@patch_firewall_lists
-def test_attack_wave_detection_with_different_routes(firewall_lists):
+def test_attack_wave_detection_with_different_routes():
     """Test attack wave detection with different routes"""
     create_service_config()
 
@@ -845,8 +625,7 @@ def test_attack_wave_detection_with_different_routes(firewall_lists):
     }
 
 
-@patch_firewall_lists
-def test_attack_wave_detection_with_null_ip(firewall_lists):
+def test_attack_wave_detection_with_null_ip():
     """Test attack wave detection with null/empty IP"""
     set_context("", route="/test")  # Empty IP
     create_service_config()
@@ -865,8 +644,7 @@ def test_attack_wave_detection_with_null_ip(firewall_lists):
     }
 
 
-@patch_firewall_lists
-def test_attack_wave_detection_post_response_only(firewall_lists):
+def test_attack_wave_detection_post_response_only():
     """Test that attack wave detection only happens in post_response stage"""
     set_context("6.6.6.6", route="/.env")
     create_service_config()
@@ -902,8 +680,7 @@ def test_attack_wave_detection_post_response_only(firewall_lists):
     }
 
 
-@patch_firewall_lists
-def test_attack_wave_detection_multiple_ips(firewall_lists):
+def test_attack_wave_detection_multiple_ips():
     """Test attack wave detection with multiple different IPs"""
     create_service_config()
 
@@ -932,8 +709,7 @@ def test_attack_wave_detection_multiple_ips(firewall_lists):
     }
 
 
-@patch_firewall_lists
-def test_attack_wave_samples_structure(firewall_lists):
+def test_attack_wave_samples_structure():
     """Test that attack wave samples contain correct structure with method and URL"""
     set_context("11.11.11.11", route="/.env")
     create_service_config()
@@ -971,8 +747,7 @@ def test_attack_wave_samples_structure(firewall_lists):
         assert sample["url"] == "http://localhost:4000"  # Full URL from context
 
 
-@patch_firewall_lists
-def test_attack_wave_samples_json_format(firewall_lists):
+def test_attack_wave_samples_json_format():
     """Test that attack wave event contains JSON stringified samples"""
     set_context("12.12.12.12", route="/.git/config")
     create_service_config()
@@ -985,46 +760,37 @@ def test_attack_wave_samples_json_format(firewall_lists):
     detector.sent_events_map.clear()
 
 
-def set_monitored_and_blocked_lists(firewall_lists):
-    firewall_lists.set_blocked_ips(
-        [
+@pytest.fixture
+def monitored_lists():
+    return {
+        "blockedIPAddresses": [
             {
                 "key": "geoip/blocked",
-                "source": "geoip",
-                "description": "geo restrictions",
                 "ips": ["1.2.3.4"],
-            }
-        ]
-    )
-    firewall_lists.set_monitored_ips(
-        [
-            {
-                "key": "tor/exit_nodes",
-                "source": "tor",
-                "description": "Tor exit nodes",
-                "ips": ["1.2.3.4", "9.9.9.9"],
+                "description": "geo restrictions",
             },
-            {
-                "key": "crowdsec/scanners",
-                "source": "crowdsec",
-                "description": "scanners",
-                "ips": ["9.9.9.9"],
-            },
-        ]
-    )
-    firewall_lists.set_blocked_user_agents("GPTBot")
-    firewall_lists.set_monitored_user_agents("ClaudeBot")
-    firewall_lists.set_user_agent_details(
-        [
+            {"key": "second", "ips": ["1.2.3.0/24"], "description": "second match"},
+        ],
+        "monitoredIPAddresses": [
+            {"key": "tor/exit_nodes", "ips": ["1.2.3.4", "9.9.9.9"]},
+            {"key": "crowdsec/scanners", "ips": ["9.9.9.9"]},
+        ],
+        "blockedUserAgents": "GPTBot",
+        "monitoredUserAgents": "ClaudeBot",
+        "userAgentDetails": [
             {"key": "gptbot", "pattern": "GPTBot"},
             {"key": "claudebot", "pattern": "ClaudeBot"},
-        ]
-    )
+        ],
+    }
 
 
-@patch_firewall_lists
-def test_monitored_ip_is_counted_but_not_blocked(firewall_lists, statistics):
-    set_monitored_and_blocked_lists(firewall_lists)
+@pytest.fixture
+def statistics(monitored_lists):
+    get_cache().apply_firewall_lists(monitored_lists)
+    return get_cache().stats
+
+
+def test_monitored_ip_is_counted_but_not_blocked(statistics):
     set_context("9.9.9.9")
 
     assert request_handler("pre_response") is None
@@ -1033,9 +799,7 @@ def test_monitored_ip_is_counted_but_not_blocked(firewall_lists, statistics):
     }
 
 
-@patch_firewall_lists
-def test_blocked_ip_counts_monitored_and_blocked_lists(firewall_lists, statistics):
-    set_monitored_and_blocked_lists(firewall_lists)
+def test_blocked_ip_counts_monitored_and_blocked_lists(statistics):
     set_context("1.2.3.4")
 
     assert request_handler("pre_response") == (
@@ -1043,16 +807,14 @@ def test_blocked_ip_counts_monitored_and_blocked_lists(firewall_lists, statistic
         403,
     )
     assert statistics.get_record()["ipAddresses"] == {
-        "breakdown": {"tor/exit_nodes": 1, "geoip/blocked": 1}
+        "breakdown": {"tor/exit_nodes": 1, "geoip/blocked": 1, "second": 1}
     }
 
 
-@patch_firewall_lists
-def test_ip_not_in_allowlist_is_not_counted(firewall_lists, statistics):
-    set_monitored_and_blocked_lists(firewall_lists)
-    firewall_lists.set_allowed_ips(
-        [{"source": "geoip", "description": "allowed", "ips": ["4.4.4.4"]}]
-    )
+def test_ip_not_in_allowlist_is_not_counted(monitored_lists):
+    monitored_lists["allowedIPAddresses"] = [{"ips": ["4.4.4.4"]}]
+    get_cache().apply_firewall_lists(monitored_lists)
+    statistics = get_cache().stats
     set_context("9.9.9.9")
 
     assert request_handler("pre_response") == (
@@ -1062,18 +824,14 @@ def test_ip_not_in_allowlist_is_not_counted(firewall_lists, statistics):
     assert statistics.get_record()["ipAddresses"] == {"breakdown": {}}
 
 
-@patch_firewall_lists
-def test_monitored_user_agent_is_counted_but_not_blocked(firewall_lists, statistics):
-    set_monitored_and_blocked_lists(firewall_lists)
+def test_monitored_user_agent_is_counted_but_not_blocked(statistics):
     set_context("5.5.5.5", "Mozilla/5.0 (compatible; ClaudeBot/1.0)")
 
     assert request_handler("pre_response") is None
     assert statistics.get_record()["userAgents"] == {"breakdown": {"claudebot": 1}}
 
 
-@patch_firewall_lists
-def test_blocked_user_agent_is_counted(firewall_lists, statistics):
-    set_monitored_and_blocked_lists(firewall_lists)
+def test_blocked_user_agent_is_counted(statistics):
     set_context("5.5.5.5", "Mozilla/5.0 (compatible; GPTBot/1.0)")
 
     assert request_handler("pre_response") == (
@@ -1083,9 +841,7 @@ def test_blocked_user_agent_is_counted(firewall_lists, statistics):
     assert statistics.get_record()["userAgents"] == {"breakdown": {"gptbot": 1}}
 
 
-@patch_firewall_lists
-def test_other_user_agent_is_not_counted(firewall_lists, statistics):
-    set_monitored_and_blocked_lists(firewall_lists)
+def test_other_user_agent_is_not_counted(statistics):
     set_context("5.5.5.5", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0")
 
     assert request_handler("pre_response") is None
@@ -1093,9 +849,7 @@ def test_other_user_agent_is_not_counted(firewall_lists, statistics):
     assert statistics.get_record()["ipAddresses"] == {"breakdown": {}}
 
 
-@patch_firewall_lists
-def test_bypassed_ip_is_not_counted(firewall_lists, statistics):
-    set_monitored_and_blocked_lists(firewall_lists)
+def test_bypassed_ip_is_not_counted(statistics):
     get_cache().config = ServiceConfig(
         endpoints=[],
         last_updated_at=1,
@@ -1110,18 +864,14 @@ def test_bypassed_ip_is_not_counted(firewall_lists, statistics):
     assert statistics.get_record()["userAgents"] == {"breakdown": {}}
 
 
-@patch_firewall_lists
-def test_blocked_ip_stops_before_user_agent_is_counted(firewall_lists, statistics):
-    set_monitored_and_blocked_lists(firewall_lists)
+def test_blocked_ip_stops_before_user_agent_is_counted(statistics):
     set_context("1.2.3.4", "ClaudeBot/1.0")
 
     assert request_handler("pre_response")[1] == 403
     assert statistics.get_record()["userAgents"] == {"breakdown": {}}
 
 
-@patch_firewall_lists
-def test_ip_not_allowed_by_endpoint_is_not_counted(firewall_lists, statistics):
-    set_monitored_and_blocked_lists(firewall_lists)
+def test_ip_not_allowed_by_endpoint_is_not_counted(statistics):
     create_service_config()
     set_context("9.9.9.9", "ClaudeBot/1.0")
 
@@ -1133,9 +883,7 @@ def test_ip_not_allowed_by_endpoint_is_not_counted(firewall_lists, statistics):
     assert statistics.get_record()["userAgents"] == {"breakdown": {}}
 
 
-@patch_firewall_lists
-def test_ip_and_user_agent_counted_in_one_request(firewall_lists, statistics):
-    set_monitored_and_blocked_lists(firewall_lists)
+def test_ip_and_user_agent_counted_in_one_request(statistics):
     set_context("9.9.9.9", "ClaudeBot/1.0")
 
     assert request_handler("pre_response") is None

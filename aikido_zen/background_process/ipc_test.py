@@ -18,7 +18,6 @@ import pytest
 from aikido_zen.background_process import ipc as module
 from aikido_zen.background_process import socket_connection as transport
 from aikido_zen.background_process.commands import (
-    check_firewall_lists,
     ping,
     put_event,
     read_property,
@@ -229,13 +228,12 @@ def test_commands_return_results_or_acknowledgments(
     assert_released(resources, [])
 
 
-def test_completed_blocked_reply_is_kept_after_deadline(monkeypatch):
+def test_completed_reply_is_kept_after_deadline(monkeypatch):
     clock = Mock(return_value=0.0)
-    verdict = {"blocked": True, "type": "bot-blocking"}
 
     def receive():
         clock.return_value = 0.03
-        return json.dumps(verdict).encode()
+        return json.dumps("Received").encode()
 
     @contextmanager
     def completed_connection(address, deadline):
@@ -247,9 +245,10 @@ def test_completed_blocked_reply_is_kept_after_deadline(monkeypatch):
     monkeypatch.setattr(module, "open_connection", completed_connection)
     ipc = module.IPCClient("fixture", b"fixture")
 
-    assert ipc.send_message(
-        check_firewall_lists.generate("203.0.113.10", "browser")
-    ) == {"success": True, "data": verdict}
+    assert ipc.send_message(ping.generate(timeout_in_sec=0.02)) == {
+        "success": True,
+        "data": "Received",
+    }
 
 
 @pytest.mark.parametrize(

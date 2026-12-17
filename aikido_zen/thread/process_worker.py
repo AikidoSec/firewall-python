@@ -29,9 +29,12 @@ def _receive_updates(conn, ipc, cache, ready):
     while True:
         remaining = next_flush - time.monotonic()
         if remaining > 0 and conn.poll(remaining):
-            config = json.loads(conn.recv_bytes())
-            if config is not None:
-                cache.apply_config(config)
+            update = json.loads(conn.recv_bytes())
+            if update and "firewall_lists" in update:
+                cache.apply_firewall_lists(update.pop("firewall_lists"))
+                continue
+            if update is not None:
+                cache.apply_config(update)
             ready.set()
             continue
 
