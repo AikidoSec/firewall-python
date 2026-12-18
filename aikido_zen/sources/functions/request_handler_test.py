@@ -188,6 +188,19 @@ def blocklist(*ips):
     return [{"description": "Blocked for testing", "ips": list(ips)}]
 
 
+def test_sidequest_ip_gets_its_settings_on_the_context():
+    settings = {"responseTimeoutMs": 500, "maxInflightRequests": 10}
+    get_cache().apply_sidequest({"ips": ["1.2.3.4"], "settings": settings})
+    create_service_config()
+    set_context("1.2.3.4", route="/other")
+    assert request_handler(stage="pre_response") is None
+    assert current_context.get().sidequest_settings == settings
+
+    set_context("5.6.7.8", route="/other")
+    assert request_handler(stage="pre_response") is None
+    assert current_context.get().sidequest_settings is None
+
+
 def test_bypassed_ip_skips_all_checks():
     set_context("192.168.1.1")
     config = ServiceConfig(
