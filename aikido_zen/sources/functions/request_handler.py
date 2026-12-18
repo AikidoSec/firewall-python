@@ -41,7 +41,6 @@ def pre_response():
     - Checks if the IP is in an allowlist (if that exists)
     - Checks if the IP is in a blocklist (if that exists)
     - Checks if the user agent is blocked (if the regex exists)
-    - Puts the Sidequest settings on the context when the IP gets decoys
     """
     context = ctx.get_current_context()
     cache = get_cache()
