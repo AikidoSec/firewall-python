@@ -10,6 +10,7 @@ from aikido_zen.sources.functions.request_handler import pre_response as should_
 from aikido_zen.sources.functions.response_with_context import (
     keep_context_for_body,
     record_file,
+    restore_file_wrapper,
 )
 
 from .extract_request import save_body, save_route_args, save_rpc_params
@@ -21,9 +22,9 @@ _reading_json = contextvars.ContextVar("aikido_zen_odoo_reading_json", default=F
 
 def _call(func, instance, args, kwargs):
     previous = current_context.get()
+    environ = get_argument(args, kwargs, 0, "environ")
+    record_file(environ)
     try:
-        environ = get_argument(args, kwargs, 0, "environ")
-        record_file(environ)
         response = _handle_request(func, args, kwargs)
         return keep_context_for_body(response, environ)
     finally:
@@ -31,6 +32,7 @@ def _call(func, instance, args, kwargs):
         current_context.set(previous)
         # previous is the outer context, and a handled exception can keep this frame.
         del previous
+        restore_file_wrapper(environ)
 
 
 def _handle_request(func, args, kwargs):

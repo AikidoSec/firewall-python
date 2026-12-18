@@ -437,6 +437,18 @@ def test_file_a_function_file_wrapper_returns_reaches_the_server_unchanged(
     response = _application(monkeypatch, odoo_call)(environ, lambda *args: None)
 
     assert response is returned[0]
+    assert environ["wsgi.file_wrapper"] is file_wrapper
+
+
+def test_servers_file_wrapper_is_put_back_when_odoo_raises(monkeypatch):
+    def file_wrapper(file, block_size=8192):
+        return file
+
+    environ = dict(ENVIRON, **{"wsgi.file_wrapper": file_wrapper})
+    with pytest.raises(RuntimeError, match="database connection lost"):
+        _application(monkeypatch, _odoo_raises)(environ, lambda *args: None)
+
+    assert environ["wsgi.file_wrapper"] is file_wrapper
 
 
 def test_context_is_restored_when_closing_the_response_fails(context, monkeypatch):
