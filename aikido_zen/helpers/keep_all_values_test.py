@@ -25,3 +25,13 @@ def test_repeated_key_keeps_every_value_in_order():
 def test_plain_dict_is_kept_as_it_is():
     form = {"name": "Doggo"}
     assert keep_all_values(form) is form
+
+
+class ValueByValueMultiDict(MultiDict):
+    def items(self, multi=False):
+        raise AssertionError("read the form value by value")
+
+
+def test_werkzeug_values_are_read_per_key():
+    form = ValueByValueMultiDict([("name", "a"), ("name", "b"), ("age", "3")])
+    assert keep_all_values(form) == {"name": ["a", "b"], "age": "3"}
