@@ -189,6 +189,49 @@ def test_extracts_strings_from_mixed_array_containing_array():
     )
 
 
+def test_strings_without_two_dots_skip_jwt_decoding(monkeypatch):
+    def fail_to_decode(_value):
+        raise AssertionError("tried to decode a string that can't be a JWT")
+
+    monkeypatch.setattr(
+        "aikido_zen.helpers.extract_strings_from_user_input.try_decode_as_jwt",
+        fail_to_decode,
+    )
+
+    assert extract_strings_from_user_input(
+        {"arr": ["1", "a b", "a.b"], "email": "a@b.com", "ip": "1.2.3.4"}
+    ) == from_obj(
+        {
+            "arr": ".",
+            "1": ".arr.[0]",
+            "a b": ".arr.[1]",
+            "a.b": ".arr.[2]",
+            "['1', 'a b', 'a.b']": ".arr",
+            "email": ".",
+            "a@b.com": ".email",
+            "ip": ".",
+            "1.2.3.4": ".ip",
+        }
+    )
+
+
+def test_decodes_jwts_in_arrays():
+    jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwidXNlcm5hbWUiOnsiJG5lIjpudWxsfSwiaWF0IjoxNTE2MjM5MDIyfQ._jhGJw9WzB6gHKPSozTFHDo9NOHs3CNOlvJ8rWy6VrQ"
+    assert extract_strings_from_user_input({"tokens": ["1", jwt]}) == from_obj(
+        {
+            "tokens": ".",
+            "1": ".tokens.[0]",
+            jwt: ".tokens.[1]",
+            "sub": ".tokens.[1]<jwt>",
+            "1234567890": ".tokens.[1]<jwt>.sub",
+            "username": ".tokens.[1]<jwt>",
+            "$ne": ".tokens.[1]<jwt>.username",
+            "iat": ".tokens.[1]<jwt>",
+            str(["1", jwt]): ".tokens",
+        }
+    )
+
+
 # Mocking the dependencies
 def mock_extract_strings_from_user_input(obj):
     return {"input1": "value1", "input2": "value2"}
