@@ -216,3 +216,42 @@ def test_handles_get_config_failure_gracefully(connection_manager, caplog):
 
     connection_manager.update_service_config.assert_not_called()
     assert "Failed to fetch config after SSE event" in caplog.text
+
+
+def test_applies_sidequest_ip_changes_without_waiting_for_the_scheduler(
+    connection_manager,
+):
+    event_scheduler = MagicMock()
+    on_event = get_on_event(connection_manager, event_scheduler)
+    change = {"added": ["1.2.3.4"], "removed": [], "updatedAt": 5}
+
+    on_event(make_event(event="sidequest-ips-changed", data=change))
+
+    connection_manager.sidequest.apply_ip_changes.assert_called_once_with(change)
+    event_scheduler.enter.assert_not_called()
+    connection_manager.update_service_config.assert_not_called()
+    connection_manager.update_sidequest.assert_not_called()
+
+
+def test_ignores_sidequest_ip_changes_with_invalid_json(connection_manager):
+    on_event = get_on_event(connection_manager)
+
+    on_event(SimpleNamespace(event="sidequest-ips-changed", data="not json"))
+
+    connection_manager.sidequest.apply_ip_changes.assert_not_called()
+
+
+def test_refreshes_sidequest_on_config_updated_at_most_every_9_seconds(
+    connection_manager,
+):
+    connection_manager.conf.last_updated_at = 100
+    with patch(
+        "aikido_zen.background_process.realtime.listen_for_config_updates.time.monotonic",
+        side_effect=[1000, 1005, 1010],
+    ):
+        on_event = get_on_event(connection_manager)
+        on_event(make_event(data={"configUpdatedAt": 100}))
+        connection_manager.update_sidequest.assert_not_called()
+
+        on_event(make_event(data={"configUpdatedAt": 100}))
+        connection_manager.update_sidequest.assert_called_once_with()

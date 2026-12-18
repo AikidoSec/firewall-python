@@ -66,6 +66,37 @@ def test_workers_receive_lists_before_settings_and_only_when_changed():
         assert receive(worker)["firewall_lists"]["blockedIPAddresses"] == []
 
 
+def test_workers_receive_sidequest_ips_before_settings():
+    manager = CloudConnectionManager(False, None, "test-token", None)
+    manager.update_service_config({"success": True})
+    manager.sidequest.apply_config(
+        {
+            "updatedAt": 1,
+            "enabled": True,
+            "sidequestIPs": ["1.2.3.4"],
+            "responseTimeoutMs": 500,
+            "maxBodySizeBytes": 4096,
+            "maxInflightRequests": 10,
+        }
+    )
+    with subscribe(manager) as worker:
+        assert receive(worker) == {
+            "sidequest": {
+                "ips": ["1.2.3.4"],
+                "settings": {"responseTimeoutMs": 500, "maxInflightRequests": 10},
+            }
+        }
+        assert receive(worker) == manager.conf.to_dict()
+
+        change = {"added": ["5.6.7.8"], "removed": ["1.2.3.4"], "updatedAt": 2}
+        manager.sidequest.apply_ip_changes(change)
+        assert receive(worker)["sidequest"]["ips"] == ["5.6.7.8"]
+
+        with subscribe(manager) as late:
+            assert receive(late)["sidequest"]["ips"] == ["5.6.7.8"]
+            assert receive(late) == manager.conf.to_dict()
+
+
 def test_a_slow_worker_does_not_delay_other_workers():
     manager = CloudConnectionManager(False, None, "test-token", None)
     with subscribe(manager) as slow:

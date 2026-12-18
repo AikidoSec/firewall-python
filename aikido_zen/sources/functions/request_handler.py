@@ -74,6 +74,7 @@ def pre_response():
     if lists.is_user_agent_blocked(context.get_user_agent(), cache.stats):
         msg = "You are not allowed to access this resource because you have been identified as a bot."
         return msg, 403
+    context.sidequest_settings = cache.sidequest.settings_for_ip(ip)
     return None
 
 
