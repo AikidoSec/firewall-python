@@ -140,9 +140,6 @@ def parse_decoy(data):
 
 
 def is_valid_header(name, value):
-    return (
-        isinstance(name, str)
-        and isinstance(value, str)
-        and HEADER_NAME.fullmatch(name) is not None
-        and INVALID_HEADER_VALUE.search(value) is None
-    )
+    if not isinstance(name, str) or not isinstance(value, str):
+        return False
+    return bool(HEADER_NAME.fullmatch(name)) and not INVALID_HEADER_VALUE.search(value)

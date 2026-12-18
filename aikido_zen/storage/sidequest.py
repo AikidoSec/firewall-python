@@ -10,6 +10,12 @@ IPV4_MAPPED_PREFIX = bytes(10) + b"\xff\xff"
 
 Snapshot = namedtuple("Snapshot", ["updated_at", "enabled", "ips", "settings"])
 NO_CONFIG = Snapshot(updated_at=0, enabled=False, ips=frozenset(), settings=None)
+POSITIVE_INT_FIELDS = [
+    "updatedAt",
+    "responseTimeoutMs",
+    "maxBodySizeBytes",
+    "maxInflightRequests",
+]
 
 
 class Sidequest:
@@ -89,14 +95,9 @@ class SidequestIPs:
 
 
 def is_valid_config(config):
-    return (
-        isinstance(config, dict)
-        and is_positive_int(config.get("updatedAt"))
-        and isinstance(config.get("enabled"), bool)
-        and is_positive_int(config.get("responseTimeoutMs"))
-        and is_positive_int(config.get("maxBodySizeBytes"))
-        and is_positive_int(config.get("maxInflightRequests"))
-    )
+    if not isinstance(config, dict) or not isinstance(config.get("enabled"), bool):
+        return False
+    return all(is_positive_int(config.get(field)) for field in POSITIVE_INT_FIELDS)
 
 
 def is_positive_int(value):
