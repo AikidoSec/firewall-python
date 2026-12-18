@@ -536,6 +536,7 @@ def test_file_a_function_file_wrapper_returns_reaches_the_server_unchanged(
     environ["wsgi.file_wrapper"] = file_wrapper
     response = body_app(environ, lambda status, headers: None)
     assert response is returned[0]
+    assert environ["wsgi.file_wrapper"] is file_wrapper
     response.close()
 
 

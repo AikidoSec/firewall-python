@@ -10,6 +10,7 @@ from aikido_zen.sources.functions.request_handler import pre_response as should_
 from aikido_zen.sources.functions.response_with_context import (
     keep_context_for_body,
     record_file,
+    restore_file_wrapper,
 )
 
 
@@ -77,10 +78,10 @@ def _call(func, instance, args, kwargs):
 
 
 def _with_request_context(func, instance, args, kwargs):
+    environ = get_argument(args, kwargs, 0, "environ")
+    record_file(environ)
     token = current_context.set(None)
     try:
-        environ = get_argument(args, kwargs, 0, "environ")
-        record_file(environ)
         response = _call(func, instance, args, kwargs)
         return keep_context_for_body(response, environ)
     finally:
@@ -88,6 +89,7 @@ def _with_request_context(func, instance, args, kwargs):
         current_context.reset(token)
         # The token holds the outer context, and a handled exception can keep this frame.
         del token
+        restore_file_wrapper(environ)
 
 
 @on_import("flask.app", "flask", version_requirement="2.2.4")

@@ -10,6 +10,12 @@ def record_file(environ):
         environ["wsgi.file_wrapper"] = _RecordingFileWrapper(file_wrapper)
 
 
+def restore_file_wrapper(environ):
+    file_wrapper = environ.get("wsgi.file_wrapper")
+    if isinstance(file_wrapper, _RecordingFileWrapper):
+        environ["wsgi.file_wrapper"] = file_wrapper.file_wrapper
+
+
 def keep_context_for_body(response, environ):
     """
     The server reads and closes the body after the app returns, so each chunk and the
@@ -73,9 +79,9 @@ class _SizedResponseWithContext(_ResponseWithContext):
 
 class _RecordingFileWrapper:
     def __init__(self, file_wrapper):
-        self._file_wrapper = file_wrapper
+        self.file_wrapper = file_wrapper
         self.file = None
 
     def __call__(self, *args, **kwargs):
-        self.file = self._file_wrapper(*args, **kwargs)
+        self.file = self.file_wrapper(*args, **kwargs)
         return self.file
