@@ -2,6 +2,9 @@
 Mainly exports `start_polling_for_changes` function
 """
 
+import threading
+import time
+
 from aikido_zen.helpers.token import Token
 from aikido_zen.helpers.logging import logger
 import aikido_zen.background_process.realtime as realtime
@@ -23,6 +26,10 @@ def start_polling_for_changes(connection_manager, event_scheduler):
     if connection_manager.serverless:
         logger.info("Running in serverless environment, not polling for config updates")
         return
+
+    threading.Thread(
+        target=poll_for_sidequest, args=(connection_manager,), daemon=True
+    ).start()
 
     # Start the interval by booting the first settimeout
     poll_for_changes(
@@ -67,3 +74,9 @@ def poll_for_changes(
         poll_for_changes,
         (connection_manager, token, last_updated, event_scheduler),
     )
+
+
+def poll_for_sidequest(connection_manager):
+    while True:
+        connection_manager.update_sidequest()
+        time.sleep(POLL_FOR_CONFIG_CHANGES_INTERVAL)

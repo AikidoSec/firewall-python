@@ -11,6 +11,7 @@ from aikido_zen.helpers.logging import logger
 from aikido_zen.storage.ai_statistics import AIStatistics
 from aikido_zen.storage.firewall_lists import FirewallLists
 from aikido_zen.storage.hostnames import Hostnames
+from aikido_zen.storage.sidequest import SidequestIPs
 from aikido_zen.storage.statistics import Statistics
 from aikido_zen.storage.users import Users
 from aikido_zen.thread import process_worker_loader
@@ -44,6 +45,7 @@ class ThreadCache:
         """Empties out all values of the cache"""
         self.routes = Routes(max_size=1000)
         self.firewall_lists = FirewallLists()
+        self.sidequest = SidequestIPs()
         self.config = ServiceConfig(
             endpoints=[],
             blocked_uids=set(),
@@ -101,6 +103,9 @@ class ThreadCache:
             self.firewall_lists = FirewallLists(data)
         except Exception as error:
             logger.error("Zen failed to update the firewall lists: %s", error)
+
+    def apply_sidequest(self, data):
+        self.sidequest = SidequestIPs(data)
 
     def apply_config(self, data):
         config = ServiceConfig.from_dict(data)

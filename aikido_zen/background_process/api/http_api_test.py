@@ -77,3 +77,17 @@ def test_local_gzip():
             {"key": "monitoredtestbot", "pattern": "MonitoredTestBot"}
         ],
     }
+
+
+def test_fetch_sidequest_config_local():
+    api = ReportingApiHTTP("http://localhost:5050/")
+    response = api.fetch_sidequest_config("token")
+
+    assert response == {
+        "updatedAt": 1,
+        "enabled": True,
+        "sidequestIPs": ["45.33.32.156"],
+        "responseTimeoutMs": 1000,
+        "maxBodySizeBytes": 32768,
+        "maxInflightRequests": 10,
+    }
