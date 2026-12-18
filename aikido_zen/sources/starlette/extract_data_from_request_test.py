@@ -27,6 +27,11 @@ class FormRequest:
         return self._body
 
 
+class FormData(list):
+    def multi_items(self):
+        return self
+
+
 class UnparsableFormRequest(FormRequest):
     async def form(self):
         raise ValueError("Invalid multipart data.")
@@ -44,7 +49,7 @@ async def test_deeply_nested_json_body_does_not_hide_injection(opening):
     dog_name = "Dangerous Bobby', TRUE); -- "
     deep = opening * LEVELS_TOO_DEEP_TO_PARSE
     body = deep + b"&dog_name=" + dog_name.encode()
-    form = {deep.decode(): "", "dog_name": dog_name}
+    form = FormData([(deep.decode(), ""), ("dog_name", dog_name)])
     context = test_utils.generate_and_set_context()
 
     await extract_data_from_request(FormRequest(body, form))
@@ -53,6 +58,19 @@ async def test_deeply_nested_json_body_does_not_hide_injection(opening):
     attack = context_contains_sql_injection(query, "execute", context, "postgres")
     assert attack["source"] == "body"
     assert attack["pathToPayload"] == ".dog_name"
+
+
+@pytest.mark.asyncio
+async def test_every_value_of_a_repeated_form_field_is_inspected():
+    dog_name = "Dangerous Bobby', TRUE); -- "
+    form = FormData([("dog_name", dog_name), ("dog_name", "Bobby")])
+    context = test_utils.generate_and_set_context()
+
+    await extract_data_from_request(FormRequest(b"", form))
+
+    query = "INSERT INTO dogs (dog_name, isAdmin) VALUES ('%s', FALSE)" % dog_name
+    attack = context_contains_sql_injection(query, "execute", context, "postgres")
+    assert attack["pathToPayload"] == ".dog_name.[0]"
 
 
 @pytest.mark.asyncio
