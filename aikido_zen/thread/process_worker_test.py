@@ -33,9 +33,11 @@ def test_subscriber_reconnects_after_disconnect_and_applies_pushed_config():
         "allowedIPAddresses": [],
         "blockedUserAgents": "BadBot",
     }
+    settings = {"responseTimeoutMs": 500, "maxInflightRequests": 10}
     second.recv_bytes.side_effect = [
         json.dumps({"firewall_lists": lists}),
         json.dumps({"firewall_lists": {**lists, "userAgentDetails": [None]}}),
+        json.dumps({"sidequest": {"ips": ["5.6.7.8"], "settings": settings}}),
         json.dumps(manager.conf.to_dict()),
         EOFError(),
     ]
@@ -55,6 +57,7 @@ def test_subscriber_reconnects_after_disconnect_and_applies_pushed_config():
     assert cache.is_user_blocked("user")
     assert cache.firewall_lists.get_ip_block_reason("1.2.3.4", cache.stats)
     assert cache.firewall_lists.is_user_agent_blocked("BadBot", cache.stats)
+    assert cache.sidequest.settings_for_ip("5.6.7.8") == settings
 
 
 def test_settings_are_applied_immediately_without_postponing_telemetry(monkeypatch):

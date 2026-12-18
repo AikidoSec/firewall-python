@@ -33,6 +33,9 @@ def _receive_updates(conn, ipc, cache, ready):
             if update and "firewall_lists" in update:
                 cache.apply_firewall_lists(update.pop("firewall_lists"))
                 continue
+            if update and "sidequest" in update:
+                cache.apply_sidequest(update.pop("sidequest"))
+                continue
             if update is not None:
                 cache.apply_config(update)
             ready.set()
