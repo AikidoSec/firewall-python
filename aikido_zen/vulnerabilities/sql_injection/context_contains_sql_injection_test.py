@@ -1,5 +1,6 @@
 import pytest
 from .context_contains_sql_injection import (
+    candidates_per_request,
     context_contains_sql_injection,
     get_candidates,
 )
@@ -46,7 +47,7 @@ def test_builds_the_input_list_once_per_request():
     context = test_utils.generate_and_set_context(value=["1", "2", "1 OR 1=1"])
     sql = "SELECT * FROM users WHERE id = 1 OR 1=1"
     context_contains_sql_injection(sql, "mysqlclient.query", context, "mysql")
-    body_list = context.sql_candidates["body"]
+    body_list = candidates_per_request[context]["body"]
 
     for _ in range(3):
         result = context_contains_sql_injection(
@@ -54,7 +55,7 @@ def test_builds_the_input_list_once_per_request():
         )
         assert result["payload"] == "1 OR 1=1"
         assert result["pathToPayload"] == ".key1.[2]"
-    assert context.sql_candidates["body"] is body_list
+    assert candidates_per_request[context]["body"] is body_list
 
 
 def test_skips_ascii_words_numbers_and_underscores():
