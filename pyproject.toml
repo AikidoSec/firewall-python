@@ -64,8 +64,8 @@ homepage = "https://www.aikido.dev/runtime/firewall/"
 [tool.poetry.dependencies]
 python = ">=3.8,<3.16"
 regex = [
-    { version = "^2024.5.15", python = "<3.13" },
-    { version = "^2026.8.31", python = ">=3.13" },
+    { version = "^2024.5.15", python = "<3.10" },
+    { version = "^2026.8.31", python = ">=3.10" },
 ]
 wrapt = [
     { version = "^1.17.2", python = "<3.13" },
