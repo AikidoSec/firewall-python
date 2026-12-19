@@ -112,12 +112,12 @@ def test_build_url_from_asgi_with_multiple_slashes():
     assert build_url_from_asgi(scope) == expected
 
 
-def test_build_url_from_asgi_with_query_string():
+def test_build_url_from_asgi_keeps_decoded_delimiters_in_the_path():
     scope = {
         "scheme": "http",
         "server": ("localhost", 8000),
         "root_path": "",
-        "path": "/api/v1/resource?query=1",
+        "path": "/shell/true;id?x#y",
     }
-    expected = "http://localhost:8000/api/v1/resource?query=1"
+    expected = "http://localhost:8000/shell/true%3Bid%3Fx%23y"
     assert build_url_from_asgi(scope) == expected
