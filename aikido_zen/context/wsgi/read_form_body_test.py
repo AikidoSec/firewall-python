@@ -1,3 +1,5 @@
+import io
+
 import pytest
 from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
@@ -29,6 +31,24 @@ def test_form_body_is_read_and_left_for_the_app(method, content_type, media_type
     environ = make_environ(data=data, content_type=content_type, method=method)
     assert read_form_body(environ, 4096) == (media_type, data)
     assert Request(environ).get_data() == data
+
+
+class ThreeBytesPerRead(io.BytesIO):
+    def read(self, size=-1):
+        return super().read(min(size, 3))
+
+
+def test_body_that_arrives_in_parts_is_read_whole():
+    environ = make_environ(data=b"answer=AB12")
+    environ["wsgi.input"] = ThreeBytesPerRead(b"answer=AB12")
+    assert read_form_body(environ, 4096) == (FORM, b"answer=AB12")
+    assert Request(environ).get_data() == b"answer=AB12"
+
+
+def test_body_shorter_than_its_length_is_left_for_the_app():
+    environ = make_environ(data=b"answer=AB12", CONTENT_LENGTH="100")
+    assert read_form_body(environ, 4096) is None
+    assert environ["wsgi.input"].read() == b"answer=AB12"
 
 
 @pytest.mark.parametrize(
