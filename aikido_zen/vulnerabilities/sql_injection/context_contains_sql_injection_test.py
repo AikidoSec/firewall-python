@@ -66,3 +66,15 @@ def test_checks_an_input_as_long_as_the_query():
     )
 
     assert result["payload"] == "1 OR 1=1"
+
+
+def test_checks_padded_input_after_numeric_ids():
+    payload = " " * 100 + "1 OR 1=1"
+    context = test_utils.generate_context(value=["123", "456", payload])
+
+    result = context_contains_sql_injection(
+        "SELECT * FROM users WHERE id = 1 OR 1=1", "mysqlclient.query", context, "mysql"
+    )
+
+    assert result["payload"] == payload
+    assert result["pathToPayload"] == ".key1.[2]"

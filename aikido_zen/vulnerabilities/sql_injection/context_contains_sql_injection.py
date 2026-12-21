@@ -18,9 +18,12 @@ def context_contains_sql_injection(sql, operation, context, dialect):
     query = sql.lower()
     query_length = len(query)
     for source, user_inputs in extract_strings_per_source(context):
-        # The detector already ignores purely numeric inputs. Avoid normalizing
-        # and searching the query for each ID in a large form.
-        for user_input in filterfalse(str.isdecimal, user_inputs):
+        # Filtering IDs pays off in bulk. For a few fields, check length first
+        # so a single long number isn't scanned for every query.
+        inputs = user_inputs
+        if len(user_inputs) >= 4:
+            inputs = filterfalse(str.isdecimal, user_inputs)
+        for user_input in inputs:
             value = user_input.strip()
             if len(value) > query_length or value.lower() not in query:
                 continue
