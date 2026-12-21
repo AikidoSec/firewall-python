@@ -29,11 +29,12 @@ def read_form_body(environ, max_bytes):
     # A WSGI read can return fewer bytes than asked for, so read until the body ends.
     # A body shorter than its Content-Length isn't a complete form.
     stream = environ["wsgi.input"]
-    body = b""
+    body = bytearray()
     while len(body) < length:
         chunk = stream.read(length - len(body))
         if not chunk:
             break
-        body += chunk
+        body.extend(chunk)
+    body = bytes(body)
     environ["wsgi.input"] = io.BytesIO(body)
     return (media_type, body) if len(body) == length else None
