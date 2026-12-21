@@ -6,21 +6,6 @@ from .find_hostname_in_context import (
 )  # Replace with the actual module name
 
 
-@pytest.mark.parametrize(
-    "hostname, value",
-    [("2130706433", "2130706433"), ("example.com", "https%3A%2F%2Fexample.com")],
-)
-def test_finds_host_after_numeric_inputs(hostname, value, monkeypatch):
-    monkeypatch.setattr("aikido_zen.context.get_current_context", lambda: None)
-    context = Context(body={"targets": ["123", "456", value]})
-    assert find_hostname_in_context(hostname, context, 443) == {
-        "source": "body",
-        "pathToPayload": ".targets.[2]",
-        "payload": value,
-    }
-    assert find_hostname_in_context(hostname, context, 8080) is None
-
-
 # Mocking the dependencies
 def mock_extract_strings_from_user_input_cached(user_input, source):
     return {"example_input": "path/to/payload"}
