@@ -64,6 +64,7 @@ async def test_the_status_of_a_response_is_reported(calls, by_position):
     assert sent == ["http.response.start", "http.response.body"]
     assert calls == [
         {"stage": "init"},
+        {"stage": "pre_response"},
         {"stage": "post_response", "status_code": 404, "discover_route": False},
     ]
 
@@ -83,6 +84,7 @@ async def test_a_mounted_app_keeps_the_request_of_the_app_around_it(calls):
     assert contexts[0] is contexts[1]
     assert calls == [
         {"stage": "init"},
+        {"stage": "pre_response"},
         {"stage": "post_response", "status_code": 200, "discover_route": False},
     ]
 
@@ -111,7 +113,27 @@ async def test_a_response_that_a_mounted_app_reported_is_not_reported_again(call
 
     await call(mounted_app, make_scope())
 
-    assert calls == [{"stage": "init"}]
+    assert calls == [{"stage": "init"}, {"stage": "pre_response"}]
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_request_is_answered_without_the_app_and_not_reported(
+    calls, monkeypatch
+):
+    def block_the_request(**kwargs):
+        calls.append(kwargs)
+        if kwargs["stage"] == "pre_response":
+            return "blocked", 403
+        return None
+
+    monkeypatch.setattr(starlette_applications, "request_handler", block_the_request)
+    app = AsyncMock()
+
+    sent = await call(app, make_scope(path="/no-route-here"))
+
+    app.assert_not_awaited()
+    assert sent == ["http.response.start", "http.response.body"]
+    assert calls == [{"stage": "init"}, {"stage": "pre_response"}]
 
 
 @pytest.mark.asyncio
@@ -125,7 +147,7 @@ async def test_a_zen_block_behind_a_scope_copy_is_not_reported(calls):
 
     await call(copying_middleware, make_scope())
 
-    assert calls == [{"stage": "init"}]
+    assert calls == [{"stage": "init"}, {"stage": "pre_response"}]
 
 
 @pytest.mark.asyncio
@@ -137,6 +159,7 @@ async def test_an_app_response_behind_a_scope_copy_is_reported(calls):
 
     assert calls == [
         {"stage": "init"},
+        {"stage": "pre_response"},
         {"stage": "post_response", "status_code": 403, "discover_route": False},
     ]
 
@@ -160,7 +183,9 @@ async def test_only_a_response_from_a_route_is_used_for_route_discovery(
 
     assert calls == [
         {"stage": "init"},
+        {"stage": "pre_response"},
         {"stage": "post_response", "status_code": 200, "discover_route": True},
         {"stage": "init"},
+        {"stage": "pre_response"},
         {"stage": "post_response", "status_code": 307, "discover_route": False},
     ]

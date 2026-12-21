@@ -1,25 +1,19 @@
-"""Exports pre_response_middleware and pre_response_middleware_async functions"""
+"""Exports pre_response_middleware function"""
 
 from ..functions.request_handler import request_handler
 
 
-def pre_response_middleware(request, *args, **kwargs):
-    """Aikido middleware that handles ratelimiting"""
+def pre_response_middleware(request):
+    """Checks a request before Django's middleware, which can answer it without a view"""
     response = request_handler(stage="pre_response")
     if response:
         # pylint:disable=import-outside-toplevel # We don't want to install this by default
         from django.http import HttpResponse
 
-        return HttpResponse(response[0], status=response[1])
-    return None
-
-
-async def pre_response_middleware_async(request, *args, **kwargs):
-    """Async variant of pre_response_middleware for Django ASGI"""
-    response = request_handler(stage="pre_response")
-    if response:
-        # pylint:disable=import-outside-toplevel # We don't want to install this by default
-        from django.http import HttpResponse
-
-        return HttpResponse(response[0], status=response[1])
+        blocked = HttpResponse(response[0], status=response[1])
+        closers = getattr(blocked, "_resource_closers", None)
+        if closers is not None:
+            # A blocked request skips get_response, which adds this closer.
+            closers.append(request.close)
+        return blocked
     return None
