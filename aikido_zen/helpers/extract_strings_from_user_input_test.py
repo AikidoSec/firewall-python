@@ -17,6 +17,24 @@ def test_empty_object_returns_empty_dict():
     assert extract_strings_from_user_input({}) == from_obj({})
 
 
+def test_non_string_keys_keep_their_values_and_paths():
+    assert extract_strings_from_user_input({1: "first", "id": "second"}) == {
+        "first": ".1",
+        "id": ".",
+        "second": ".id",
+    }
+
+
+def test_plain_array_strings_respect_the_depth_limit():
+    path = [{"type": "object", "key": "x"}] * (MAX_TRAVERSAL_DEPTH - 2)
+    prefix = ".x" * len(path)
+    assert extract_strings_from_user_input(["id"], path) == {
+        "id": prefix + ".[0]",
+        "['id']": prefix,
+    }
+    assert extract_strings_from_user_input([["id"]], path) == {}
+
+
 def test_extract_query_objects():
     assert extract_strings_from_user_input({"age": {"$gt": "21"}}) == from_obj(
         {"age": ".", "$gt": ".age", "21": ".age.$gt"}
