@@ -63,15 +63,21 @@ def pre_response():
         return message, 403
 
     lists = cache.firewall_lists
+    stats = cache.stats
+    # An app mounted in a Starlette app checks the request again, so count matches once.
+    outer_request = outer_request_state.get()
+    if outer_request is not None:
+        stats = None if outer_request.get("counted_list_matches") else stats
+        outer_request["counted_list_matches"] = True
     if isinstance(ip, str):
         if not lists.is_allowed_ip(ip):
             return f"Your IP address is not allowed. (Your IP: {ip})", 403
 
-        reason = lists.get_ip_block_reason(ip, cache.stats)
+        reason = lists.get_ip_block_reason(ip, stats)
         if reason:
             return f"Your IP address is blocked due to {reason} (Your IP: {ip})", 403
 
-    if lists.is_user_agent_blocked(context.get_user_agent(), cache.stats):
+    if lists.is_user_agent_blocked(context.get_user_agent(), stats):
         msg = "You are not allowed to access this resource because you have been identified as a bot."
         return msg, 403
     return None

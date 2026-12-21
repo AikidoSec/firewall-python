@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import patch, MagicMock
 from aikido_zen.thread.thread_cache import get_cache, ThreadCache
-from .request_handler import request_handler
+from .request_handler import request_handler, outer_request_state
 from ...background_process.service_config import ServiceConfig
 from ...context import Context, current_context
 from ...helpers.headers import Headers
@@ -891,3 +891,32 @@ def test_ip_and_user_agent_counted_in_one_request(statistics):
         "breakdown": {"tor/exit_nodes": 1, "crowdsec/scanners": 1}
     }
     assert statistics.get_record()["userAgents"] == {"breakdown": {"claudebot": 1}}
+
+
+def test_a_mounted_app_does_not_count_the_matches_again(statistics):
+    token = outer_request_state.set({})
+    try:
+        for _ in range(2):
+            set_context("9.9.9.9", "ClaudeBot/1.0")
+            assert request_handler("pre_response") is None
+    finally:
+        outer_request_state.reset(token)
+
+    assert statistics.get_record()["ipAddresses"] == {
+        "breakdown": {"tor/exit_nodes": 1, "crowdsec/scanners": 1}
+    }
+    assert statistics.get_record()["userAgents"] == {"breakdown": {"claudebot": 1}}
+
+
+def test_a_mounted_app_still_blocks_after_the_first_check(statistics):
+    token = outer_request_state.set({"counted_list_matches": True})
+    try:
+        set_context("1.2.3.4")
+        assert request_handler("pre_response") == (
+            "Your IP address is blocked due to geo restrictions (Your IP: 1.2.3.4)",
+            403,
+        )
+    finally:
+        outer_request_state.reset(token)
+
+    assert statistics.get_record()["ipAddresses"] == {"breakdown": {}}
