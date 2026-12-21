@@ -4,7 +4,6 @@ Helper function file, see funtion definition
 
 from aikido_zen.helpers.try_decode_as_jwt import try_decode_as_jwt
 from aikido_zen.helpers.is_mapping import is_mapping
-from aikido_zen.helpers.build_path_to_payload import build_path_to_payload
 import aikido_zen.context as ctx
 
 # Deeper input would overflow the stack and let the request through unchecked.
@@ -28,36 +27,32 @@ def extract_strings_from_user_input_cached(obj, source):
     return res
 
 
-def extract_strings_from_user_input(obj, path_to_payload=None):
+def extract_strings_from_user_input(obj):
     """
     Extracts strings from an object (user input)
     """
-    if path_to_payload is None:
-        path_to_payload = []
-
-    results, _ = extract_strings_and_nesting(obj, path_to_payload)
+    results = {}
+    extract_strings_and_nesting(obj, "", 0, results)
     return results
 
 
-def extract_strings_and_nesting(obj, path_to_payload):
-    """Extracts strings from an object and returns how deep its containers nest"""
-    results = {}
+def extract_strings_and_nesting(obj, path, depth, results):
+    """Adds the strings of an object to results and returns how deep its containers nest"""
+    if depth >= MAX_TRAVERSAL_DEPTH:
+        return MAX_TRAVERSAL_DEPTH + 1
 
-    if len(path_to_payload) >= MAX_TRAVERSAL_DEPTH:
-        return results, MAX_TRAVERSAL_DEPTH + 1
-
+    # The root's path is ".", but children add to "" so that they get ".a" and not "..a".
+    path_or_root = path or "."
     nesting = 0
 
     if is_mapping(obj):
         #  Stringifying the dict and adding it as user input is resource intensive
         #  And in most cases shouldn't be necessary.
         for key, value in obj.items():
-            results[key] = build_path_to_payload(path_to_payload)
-            child_results, child_nesting = extract_strings_and_nesting(
-                value, path_to_payload + [{"type": "object", "key": key}]
+            results[key] = path_or_root
+            child_nesting = extract_strings_and_nesting(
+                value, path + "." + key, depth + 1, results
             )
-            for k, v in child_results.items():
-                results[k] = v
             nesting = max(nesting, child_nesting + 1)
 
     if isinstance(obj, (set, list, tuple)):
@@ -65,22 +60,21 @@ def extract_strings_and_nesting(obj, path_to_payload):
         #  be accidental concatenation if the client expects a string but gets the array
         #  E.g. HTTP Parameter pollution
         for i, value in enumerate(obj):
-            child_results, child_nesting = extract_strings_and_nesting(
-                value, path_to_payload + [{"type": "array", "index": i}]
+            child_nesting = extract_strings_and_nesting(
+                value, f"{path}.[{i}]", depth + 1, results
             )
-            for k, v in child_results.items():
-                results[k] = v
             nesting = max(nesting, child_nesting + 1)
 
         if nesting <= MAX_TRAVERSAL_DEPTH:
-            results[str(obj)] = build_path_to_payload(path_to_payload)
+            results[str(obj)] = path_or_root
 
     if isinstance(obj, str):
-        results[obj] = build_path_to_payload(path_to_payload)
+        results[obj] = path_or_root
         jwt = try_decode_as_jwt(obj)
         if jwt[0]:
-            child_results, _ = extract_strings_and_nesting(
-                jwt[1], path_to_payload + [{"type": "jwt"}]
+            child_results = {}
+            extract_strings_and_nesting(
+                jwt[1], path + "<jwt>", depth + 1, child_results
             )
             for k, v in child_results.items():
                 if k == "iss" or v.endswith("<jwt>.iss"):
@@ -89,4 +83,4 @@ def extract_strings_and_nesting(obj, path_to_payload):
                     continue
                 results[k] = v
 
-    return results, nesting
+    return nesting
