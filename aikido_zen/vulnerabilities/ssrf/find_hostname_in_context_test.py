@@ -1,9 +1,35 @@
-import pytest
 from unittest.mock import MagicMock, patch
-from aikido_zen.context import Context
-from .find_hostname_in_context import (
-    find_hostname_in_context,
-)  # Replace with the actual module name
+
+import pytest
+
+from aikido_zen.context import Context, current_context
+from .find_hostname_in_context import find_hostname_in_context
+
+
+def test_stops_extracting_sources_after_a_match():
+    context = Context(body={"url": "https://example.com"})
+    context.query = {"q": "other input"}
+    token = current_context.set(context)
+    try:
+        assert find_hostname_in_context("example.com", context, 443)["source"] == "body"
+        assert "query" not in context.parsed_userinput
+    finally:
+        current_context.reset(token)
+
+
+@pytest.mark.parametrize(
+    "hostname, value",
+    [("2130706433", "2130706433"), ("example.com", "https%3A%2F%2Fexample.com")],
+)
+def test_finds_host_after_numeric_inputs(hostname, value, monkeypatch):
+    monkeypatch.setattr("aikido_zen.context.get_current_context", lambda: None)
+    context = Context(body={"targets": ["123", "456", value]})
+    assert find_hostname_in_context(hostname, context, 443) == {
+        "source": "body",
+        "pathToPayload": ".targets.[2]",
+        "payload": value,
+    }
+    assert find_hostname_in_context(hostname, context, 8080) is None
 
 
 # Mocking the dependencies
