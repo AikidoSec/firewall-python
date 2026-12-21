@@ -44,13 +44,17 @@ def test_checks_only_inputs_that_are_in_the_query(monkeypatch):
         "aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection.detect_sql_injection",
         record,
     )
-    context = test_utils.generate_context(value=["safe", "1 OR 1=1"])
+    context = test_utils.generate_context(value=["safe", "123", "1 OR 1=1"])
 
     result = context_contains_sql_injection(
-        "SELECT * FROM users WHERE id = 1 or 1=1", "mysqlclient.query", context, "mysql"
+        "SELECT * FROM users WHERE id = 1 or 1=1 LIMIT 123",
+        "mysqlclient.query",
+        context,
+        "mysql",
     )
 
     assert result["payload"] == "1 OR 1=1"
+    assert result["pathToPayload"] == ".key1.[2]"
     assert checked == ["1 OR 1=1"]
 
 
