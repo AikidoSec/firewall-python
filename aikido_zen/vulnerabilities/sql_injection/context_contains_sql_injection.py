@@ -17,6 +17,8 @@ def context_contains_sql_injection(sql, operation, context, dialect):
     query_length = len(query)
     for source, user_inputs in extract_strings_per_source(context):
         for user_input in user_inputs:
+            if len(user_input) <= query_length and user_input.isdecimal():
+                continue
             value = user_input.strip()
             if len(value) > query_length or value.lower() not in query:
                 continue
