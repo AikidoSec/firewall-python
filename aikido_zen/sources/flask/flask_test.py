@@ -252,9 +252,7 @@ def test_startup_flask():
 @pytest.mark.parametrize("inspect_raw_first", [False, True])
 def test_form_body_after_raw_read_is_inspected(monkeypatch, inspect_raw_first):
     from flask import Flask, request
-    from aikido_zen.helpers.extract_strings_from_context import (
-        extract_strings_from_context,
-    )
+    from aikido_zen.helpers.extract_strings_per_source import extract_strings_per_source
     from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
         context_contains_sql_injection,
     )
@@ -271,7 +269,7 @@ def test_form_body_after_raw_read_is_inspected(monkeypatch, inspect_raw_first):
         request.get_data()
         context = get_current_context()
         if inspect_raw_first:
-            extract_strings_from_context(context)
+            assert "body" in dict(extract_strings_per_source(context))
         name = request.form["name"]
         result = context_contains_sql_injection(
             sql=f"INSERT INTO pets(name) VALUES ('{name}')",
