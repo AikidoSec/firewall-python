@@ -1,9 +1,24 @@
-import pytest
+from timeit import repeat
 from unittest.mock import MagicMock, patch
+
+import pytest
+
 from aikido_zen.context import Context
-from .find_hostname_in_context import (
-    find_hostname_in_context,
-)  # Replace with the actual module name
+from .find_hostname_in_context import find_hostname_in_context
+
+
+def test_skips_numeric_inputs_for_non_numeric_hostnames(monkeypatch):
+    context = Context()
+    context.parsed_userinput["body"] = {str(i): f".ids.[{i}]" for i in range(5000)}
+    monkeypatch.setattr("aikido_zen.context.get_current_context", lambda: context)
+
+    def scan_time(hostname):
+        def scan():
+            assert find_hostname_in_context(hostname, context, 443) is None
+
+        return min(repeat(scan, number=1, repeat=10))
+
+    assert scan_time("example.com") < scan_time("2130706433") / 2
 
 
 @pytest.mark.parametrize(

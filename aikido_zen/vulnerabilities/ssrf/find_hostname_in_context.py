@@ -27,7 +27,9 @@ def find_hostname_in_context(hostname, context: Context, port):
     # Gets the different hostname options: with/without punycode, with/without brackets for IPv6
     hostname_options = get_hostname_options(hostname)
 
-    # A bare number can itself be a hostname, e.g. an IPv4 address in decimal.
+    # urlparse leaves 2130706433 as-is instead of converting it to 127.0.0.1,
+    # so a decimal input can only match a decimal hostname. If parsing starts
+    # normalizing numeric addresses, skipping these inputs could miss matches.
     numeric_host = any(host.isdecimal() for host in hostname_options)
     for source, user_inputs in extract_strings_per_source(context):
         inputs = (
