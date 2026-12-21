@@ -480,3 +480,22 @@ def test_a_blocked_request_is_counted_once():
     with override_settings(MIDDLEWARE=[f"{__name__}.use_the_real_ip_header"]):
         assert Client().get("/free", HTTP_X_REAL_IP="5.6.7.8").status_code == 403
     assert get_cache().stats.total_hits == 1
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_a_response_from_a_middleware_is_counted_with_its_ip_match(asgi):
+    get_cache().apply_firewall_lists(
+        {
+            "monitoredIPAddresses": [
+                {"key": "tor", "description": "tor", "ips": ["1.1.1.1", "127.0.0.1"]}
+            ]
+        }
+    )
+    with override_settings(
+        MIDDLEWARE=["django.middleware.security.SecurityMiddleware"],
+        SECURE_SSL_REDIRECT=True,
+    ):
+        assert get_status("/free", asgi) == 301
+    record = get_cache().stats.get_record()
+    assert record["requests"]["total"] == 1
+    assert record["ipAddresses"]["breakdown"] == {"tor": 1}

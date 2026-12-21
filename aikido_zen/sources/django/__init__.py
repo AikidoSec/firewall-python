@@ -28,6 +28,7 @@ def _with_request_context(func, instance, args, kwargs):
     request = get_argument(args, kwargs, 0, "request")
     token = current_context.set(django_request_context(request))
     try:
+        request_handler(stage="init")
         response = pre_response_middleware(request) or func(*args, **kwargs)
         # A middleware can answer any path, for example with a redirect to HTTPS, so
         # only a request that matched a URL pattern adds a route.
@@ -46,6 +47,7 @@ async def _with_request_context_async(func, instance, args, kwargs):
     request = get_argument(args, kwargs, 0, "request")
     token = current_context.set(django_request_context(request))
     try:
+        request_handler(stage="init")
         response = pre_response_middleware(request) or await func(*args, **kwargs)
         request_handler(
             stage="post_response",
