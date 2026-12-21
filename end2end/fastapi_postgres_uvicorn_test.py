@@ -135,3 +135,9 @@ def test_attack_wave_from_requests_that_get_a_404():
     time.sleep(5)  # Wait for the attack wave to be reported
     waves = filter_on_event_type(fetch_events_from_mock("http://localhost:5000"), "detected_attack_wave")
     assert [wave["request"]["ipAddress"] for wave in waves].count("203.0.113.8") == 1
+
+
+def test_a_blocked_ip_is_blocked_on_a_path_that_matches_no_route():
+    res = requests.get("http://localhost:8112/no-route-here", headers={"X-Forwarded-For": "1.2.3.4"})
+    assert res.status_code == 403
+    assert res.text == "Your IP address is blocked due to geo restrictions (Your IP: 1.2.3.4)"
