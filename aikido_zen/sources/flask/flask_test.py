@@ -349,7 +349,7 @@ def sidequest_app(monkeypatch):
     answers = []
 
     def post(url, json, headers, timeout):
-        lookups.append(json)
+        lookups.append(json if url.endswith("/response") else {"submit": json})
         data = answers.pop(0)
         return SimpleNamespace(status_code=200 if data else 204, json=lambda: data)
 
@@ -361,7 +361,11 @@ def sidequest_app(monkeypatch):
     get_cache().apply_sidequest(
         {
             "ips": ["1.2.3.4"],
-            "settings": {"responseTimeoutMs": 500, "maxInflightRequests": 2},
+            "settings": {
+                "responseTimeoutMs": 500,
+                "maxBodySizeBytes": 4096,
+                "maxInflightRequests": 2,
+            },
         }
     )
     yield Flask(__name__), lookups, answers
@@ -455,6 +459,76 @@ def test_blocked_request_is_counted_and_gets_no_decoy(sidequest_app):
     assert response.status_code == 403
     assert get_cache().stats.total_hits == 1
     assert lookups == []
+
+
+SIDEQUEST_FORM = {"kind": "form", "continuationId": "c1", "bodyFields": ["answer"]}
+
+
+@pytest.mark.parametrize("method, body", [("POST", "data"), ("PUT", "json")])
+def test_sidequest_form_submit_serves_the_next_decoy(sidequest_app, method, body):
+    import base64
+    from werkzeug.test import Client
+
+    app, lookups, answers = sidequest_app
+    download = base64.b64encode(b"download").decode()
+    answers.extend(
+        [SIDEQUEST_FORM, {"kind": "decoy", "status": 200, "bodyBase64": download}]
+    )
+
+    @app.route("/_legacy/backups/database.sql", methods=[method])
+    def view():
+        pytest.fail("The app ran for a decoy")
+
+    response = Client(app).open(
+        "/_legacy/backups/database.sql",
+        method=method,
+        environ_overrides={"REMOTE_ADDR": "1.2.3.4"},
+        **{body: {"answer": "AB12", "name": "not sent"}},
+    )
+    assert response.data == b"download"
+    assert lookups == [
+        {
+            "ipAddress": "1.2.3.4",
+            "method": method,
+            "path": "/_legacy/backups/database.sql",
+        },
+        {
+            "submit": {
+                "ipAddress": "1.2.3.4",
+                "continuationId": "c1",
+                "bodyFields": {"answer": "AB12"},
+            }
+        },
+    ]
+
+
+@pytest.mark.parametrize("method, body", [("POST", "data"), ("PUT", "json")])
+def test_sidequest_form_miss_leaves_the_whole_body_for_the_app_and_zen(
+    sidequest_app, method, body
+):
+    from flask import request
+    from werkzeug.test import Client
+
+    app, lookups, answers = sidequest_app
+    answers.extend([SIDEQUEST_FORM, None])
+    fields = {"answer": "AB12", "dog_name": "Bobby' OR 1=1 --"}
+    seen = {}
+
+    @app.route("/create", methods=[method])
+    def view():
+        seen["app"] = request.get_json() if request.is_json else request.form.to_dict()
+        seen["zen"] = dict(get_current_context().body)
+        return "app"
+
+    response = Client(app).open(
+        "/create",
+        method=method,
+        environ_overrides={"REMOTE_ADDR": "1.2.3.4"},
+        **{body: fields},
+    )
+    assert response.data == b"app"
+    assert seen["app"] == seen["zen"] == fields
+    assert len(lookups) == 2
 
 
 def test_client_ip_matches_proxy_fix_with_the_same_hop_count(body_app, monkeypatch):
