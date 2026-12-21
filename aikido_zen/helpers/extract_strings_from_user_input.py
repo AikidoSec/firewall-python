@@ -19,8 +19,11 @@ def extract_strings_from_user_input_cached(obj, source):
         #  context may not exist in all situations, in that cases the cache should be skipped
         return extract_strings_from_user_input(obj)
 
-    if context.parsed_userinput and context.parsed_userinput.get(source):
-        return context.parsed_userinput.get(source)
+    cached = context.parsed_userinput.get(source)
+    if cached:
+        return cached
+    if obj is None or (isinstance(obj, dict) and not obj):
+        return {}
     res = extract_strings_from_user_input(obj)
 
     context.parsed_userinput[source] = res
@@ -47,7 +50,6 @@ def _collect(obj, path, depth, results):
     if depth >= MAX_TRAVERSAL_DEPTH:
         return False
 
-    # The root's path is ".", but children add to "" so that they get ".a" and not "..a".
     path_or_root = path or "."
 
     if isinstance(obj, str):
