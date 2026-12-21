@@ -65,9 +65,15 @@ def test_attack_wave_from_requests_that_get_a_404():
     # One connection stays on one of the app's workers, and each worker counts its own scanner requests.
     with requests.Session() as session:
         for i in range(20):
-            res = session.get(f"http://localhost:8114/wp-login-{i}.php", headers={"X-Forwarded-For": "1.2.3.4"})
+            res = session.get(f"http://localhost:8114/wp-login-{i}.php", headers={"X-Forwarded-For": "5.6.7.8"})
             assert res.status_code == 404
 
     time.sleep(5)  # Wait for the attack wave to be reported
     waves = filter_on_event_type(fetch_events_from_mock("http://localhost:5000"), "detected_attack_wave")
-    assert [wave["request"]["ipAddress"] for wave in waves].count("1.2.3.4") == 1
+    assert [wave["request"]["ipAddress"] for wave in waves].count("5.6.7.8") == 1
+
+
+def test_a_blocked_ip_is_blocked_on_a_path_that_matches_no_route():
+    res = requests.get("http://localhost:8114/no-route-here", headers={"X-Forwarded-For": "1.2.3.4"})
+    assert res.status_code == 403
+    assert res.text == "Your IP address is blocked due to geo restrictions (Your IP: 1.2.3.4)"

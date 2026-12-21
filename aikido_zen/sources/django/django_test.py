@@ -433,3 +433,32 @@ def test_only_requests_that_match_a_url_pattern_add_a_route(asgi):
         assert get_status("/never-configured", asgi) == 301
     routes = get_cache().routes.routes.values()
     assert [route["path"] for route in routes] == ["/free"]
+
+
+def block_ips(*ips):
+    get_cache().apply_firewall_lists(
+        {
+            "blockedIPAddresses": [
+                {"key": "geo", "description": "geo restrictions", "ips": list(ips)}
+            ]
+        }
+    )
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_a_blocked_ip_is_blocked_on_a_path_that_matches_no_url_pattern(asgi):
+    block_ips("1.1.1.1", "127.0.0.1")
+    assert get_status("/no-route-here", asgi) == 403
+
+
+def test_a_blocked_ip_is_blocked_when_a_middleware_answers_every_request():
+    block_ips("127.0.0.1")
+    with override_settings(MIDDLEWARE=[f"{__name__}.answer_every_request_itself"]):
+        assert Client().get("/free").status_code == 403
+
+
+def test_a_blocked_request_is_counted_once():
+    block_ips("127.0.0.1")
+    with override_settings(MIDDLEWARE=[f"{__name__}.use_the_real_ip_header"]):
+        assert Client().get("/free", HTTP_X_REAL_IP="5.6.7.8").status_code == 403
+    assert get_cache().stats.total_hits == 1
