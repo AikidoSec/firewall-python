@@ -1,5 +1,5 @@
+import copy
 import gc
-import pickle
 import subprocess
 import sys
 
@@ -250,11 +250,11 @@ def test_is_empty_counts_only_accepted_networks():
     assert IPMatcher(["foobar", "10.0.0.0/8"]).is_empty() == False
 
 
-def test_pickle_round_trip():
-    matcher = pickle.loads(pickle.dumps(IPMatcher(["192.168.0.0/24", "2001:db8::/32"])))
-    assert matcher.has("192.168.0.42") == True
-    assert matcher.has("2001:db8::1") == True
-    assert matcher.has("10.0.0.1") == False
+@pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy])
+def test_cannot_copy_native_handle(copier):
+    matcher = IPMatcher(["192.168.0.0/24"])
+    with pytest.raises(TypeError, match="Cannot copy"):
+        copier(matcher)
 
 
 def test_frees_the_matcher_when_it_is_dropped(monkeypatch):
