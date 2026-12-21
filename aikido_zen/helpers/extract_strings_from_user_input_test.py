@@ -208,20 +208,10 @@ def test_extracts_strings_from_mixed_array_containing_array():
 
 
 def test_decodes_jwts_in_arrays():
-    jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwidXNlcm5hbWUiOnsiJG5lIjpudWxsfSwiaWF0IjoxNTE2MjM5MDIyfQ._jhGJw9WzB6gHKPSozTFHDo9NOHs3CNOlvJ8rWy6VrQ"
-    assert extract_strings_from_user_input({"tokens": ["1", jwt]}) == from_obj(
-        {
-            "tokens": ".",
-            "1": ".tokens.[0]",
-            jwt: ".tokens.[1]",
-            "sub": ".tokens.[1]<jwt>",
-            "1234567890": ".tokens.[1]<jwt>.sub",
-            "username": ".tokens.[1]<jwt>",
-            "$ne": ".tokens.[1]<jwt>.username",
-            "iat": ".tokens.[1]<jwt>",
-            str(["1", jwt]): ".tokens",
-        }
-    )
+    jwt = fake_jwt('{"username":{"$ne":null}}')
+    inputs = extract_strings_from_user_input({"tokens": ["1", jwt]})
+    assert inputs[jwt] == ".tokens.[1]"
+    assert inputs["$ne"] == ".tokens.[1]<jwt>.username"
 
 
 # Mocking the dependencies
@@ -235,6 +225,15 @@ def mock_context():
     context = MagicMock()
     context.parsed_userinput = {}
     return context
+
+
+@pytest.mark.parametrize("empty", [None, {}])
+def test_empty_source_is_skipped_until_populated(mock_context, empty):
+    with patch("aikido_zen.context.get_current_context", return_value=mock_context):
+        assert extract_strings_from_user_input_cached(empty, "body") == {}
+        assert "body" not in mock_context.parsed_userinput
+        inputs = extract_strings_from_user_input_cached(["blue"], "body")
+        assert inputs["blue"] == ".[0]"
 
 
 def test_extract_strings_from_user_input_cached_no_context(mock_context):

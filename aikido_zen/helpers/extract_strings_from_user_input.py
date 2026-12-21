@@ -19,9 +19,8 @@ def extract_strings_from_user_input_cached(obj, source):
         #  context may not exist in all situations, in that cases the cache should be skipped
         return extract_strings_from_user_input(obj)
 
-    cached = context.parsed_userinput.get(source)
-    if cached:
-        return cached
+    if context.parsed_userinput and context.parsed_userinput.get(source):
+        return context.parsed_userinput.get(source)
     if obj is None or (isinstance(obj, dict) and not obj):
         return {}
     res = extract_strings_from_user_input(obj)
@@ -36,12 +35,8 @@ def extract_strings_from_user_input(obj, path_to_payload=None):
     Extracts strings from an object (user input)
     """
     results = {}
-    if path_to_payload:
-        _collect(
-            obj, build_path_to_payload(path_to_payload), len(path_to_payload), results
-        )
-    else:
-        _collect(obj, "", 0, results)
+    path = build_path_to_payload(path_to_payload) if path_to_payload else ""
+    _collect(obj, path, len(path_to_payload or ()), results)
     return results
 
 
@@ -69,14 +64,8 @@ def _collect(obj, path, depth, results):
     complete = True
     child_depth = depth + 1
     if isinstance(obj, (set, list, tuple)):
-        if obj and child_depth >= MAX_TRAVERSAL_DEPTH:
-            return False
         for i, value in enumerate(obj):
-            child_path = f"{path}.[{i}]"
-            # Only strings with dots can contain JWT claims that need traversal.
-            if isinstance(value, str) and "." not in value:
-                results[value] = child_path
-            elif not _collect(value, child_path, child_depth, results):
+            if not _collect(value, f"{path}.[{i}]", child_depth, results):
                 complete = False
 
         #  Add the stringified array as well to the results, there might

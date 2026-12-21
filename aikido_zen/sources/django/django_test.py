@@ -16,7 +16,13 @@ from asgiref.testing import ApplicationCommunicator
 from django.conf import settings
 from django.core.handlers.asgi import ASGIHandler
 from django.core.handlers.wsgi import WSGIHandler
-from django.http import FileResponse, HttpResponse, JsonResponse, StreamingHttpResponse
+from django.http import (
+    FileResponse,
+    HttpRequest,
+    HttpResponse,
+    JsonResponse,
+    StreamingHttpResponse,
+)
 from django.test import Client, override_settings
 from django.urls import path
 
@@ -433,3 +439,63 @@ def test_only_requests_that_match_a_url_pattern_add_a_route(asgi):
         assert get_status("/never-configured", asgi) == 301
     routes = get_cache().routes.routes.values()
     assert [route["path"] for route in routes] == ["/free"]
+
+
+def block_ips(*ips):
+    get_cache().apply_firewall_lists(
+        {
+            "blockedIPAddresses": [
+                {"key": "geo", "description": "geo restrictions", "ips": list(ips)}
+            ]
+        }
+    )
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_a_blocked_ip_is_blocked_on_a_path_that_matches_no_url_pattern(asgi):
+    block_ips("1.1.1.1", "127.0.0.1")
+    assert get_status("/no-route-here", asgi) == 403
+
+
+def test_a_blocked_ip_is_blocked_when_a_middleware_answers_every_request():
+    block_ips("127.0.0.1")
+    with override_settings(MIDDLEWARE=[f"{__name__}.answer_every_request_itself"]):
+        assert Client().get("/free").status_code == 403
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_a_blocked_request_is_closed_with_its_response(asgi, monkeypatch):
+    block_ips("1.1.1.1", "127.0.0.1")
+    closed = []
+    close = HttpRequest.close
+    monkeypatch.setattr(
+        HttpRequest, "close", lambda request: closed.append(request) or close(request)
+    )
+    assert get_status("/free", asgi) == 403
+    assert len(closed) == 1
+
+
+def test_a_blocked_request_is_counted_once():
+    block_ips("127.0.0.1")
+    with override_settings(MIDDLEWARE=[f"{__name__}.use_the_real_ip_header"]):
+        assert Client().get("/free", HTTP_X_REAL_IP="5.6.7.8").status_code == 403
+    assert get_cache().stats.total_hits == 1
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_a_response_from_a_middleware_is_counted_with_its_ip_match(asgi):
+    get_cache().apply_firewall_lists(
+        {
+            "monitoredIPAddresses": [
+                {"key": "tor", "description": "tor", "ips": ["1.1.1.1", "127.0.0.1"]}
+            ]
+        }
+    )
+    with override_settings(
+        MIDDLEWARE=["django.middleware.security.SecurityMiddleware"],
+        SECURE_SSL_REDIRECT=True,
+    ):
+        assert get_status("/free", asgi) == 301
+    record = get_cache().stats.get_record()
+    assert record["requests"]["total"] == 1
+    assert record["ipAddresses"]["breakdown"] == {"tor": 1}
