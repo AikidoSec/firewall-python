@@ -38,6 +38,6 @@ def query_params_contain_dangerous_strings(context: Context) -> bool:
 
         s_upper = s.upper()
         for keyword in keywords:
-            if keyword.upper() in s_upper:
+            if keyword in s_upper:
                 return True
     return False
