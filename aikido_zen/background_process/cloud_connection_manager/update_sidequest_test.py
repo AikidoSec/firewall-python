@@ -49,7 +49,11 @@ def test_update_sidequest_applies_the_config(connection_manager):
     update_sidequest(connection_manager)
     assert published_sidequest(connection_manager) == {
         "ips": ["1.2.3.4"],
-        "settings": {"responseTimeoutMs": 500, "maxInflightRequests": 10},
+        "settings": {
+            "responseTimeoutMs": 500,
+            "maxBodySizeBytes": 4096,
+            "maxInflightRequests": 10,
+        },
     }
 
 

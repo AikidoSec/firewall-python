@@ -82,7 +82,11 @@ def test_workers_receive_sidequest_ips_before_settings_and_only_when_changed():
         assert receive(worker) == {
             "sidequest": {
                 "ips": ["1.2.3.4"],
-                "settings": {"responseTimeoutMs": 500, "maxInflightRequests": 10},
+                "settings": {
+                    "responseTimeoutMs": 500,
+                    "maxBodySizeBytes": 4096,
+                    "maxInflightRequests": 10,
+                },
             }
         }
         assert receive(worker) == manager.conf.to_dict()
