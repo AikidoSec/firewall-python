@@ -26,7 +26,6 @@ def patch(m):
 
 def aik_route_func_wrapper(func):
     async def aikido_route_func(*args, **kwargs):
-        # Code before response (pre_response stage)
         try:
             req = args[0]
             if not req:
@@ -35,7 +34,7 @@ def aik_route_func_wrapper(func):
             request_state["route_matched"] = True
             await extract_data_from_request(req)
         except Exception as e:
-            logger.debug("Exception occurred in pre_response stage starlette : %s", e)
+            logger.debug("Exception occurred whilst reading starlette request : %s", e)
 
         # Calling the function, check if it's async or not (same checks as in codebase starlette)
         try:
