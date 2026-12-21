@@ -27,9 +27,12 @@ def sidequest_and_worker():
 
 def test_config_is_applied_with_its_limits():
     sidequest, worker = sidequest_and_worker()
-    sidequest.apply_config(config(responseTimeoutMs=5000, maxInflightRequests=50))
+    sidequest.apply_config(
+        config(responseTimeoutMs=5000, maxBodySizeBytes=10**6, maxInflightRequests=50)
+    )
     assert worker.sidequest.settings_for_ip("1.2.3.4") == {
         "responseTimeoutMs": 5000,
+        "maxBodySizeBytes": 10**6,
         "maxInflightRequests": 50,
     }
     assert not worker.sidequest.settings_for_ip("5.6.7.8")
@@ -105,6 +108,7 @@ def test_ip_changes_add_and_remove_ips():
     )
     assert worker.sidequest.settings_for_ip("5.6.7.8") == {
         "responseTimeoutMs": 500,
+        "maxBodySizeBytes": 4096,
         "maxInflightRequests": 10,
     }
     assert not worker.sidequest.settings_for_ip("1.2.3.4")

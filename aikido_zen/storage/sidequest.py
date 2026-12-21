@@ -37,6 +37,7 @@ class Sidequest:
             return
         settings = {
             "responseTimeoutMs": config["responseTimeoutMs"],
+            "maxBodySizeBytes": config["maxBodySizeBytes"],
             "maxInflightRequests": config["maxInflightRequests"],
         }
 
