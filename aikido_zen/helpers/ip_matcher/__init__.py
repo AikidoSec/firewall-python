@@ -9,7 +9,8 @@ class IPMatcher:
         # them, which would fail the whole list update. Valid networks are ASCII.
         # The library splits on newlines, so a newline would turn one entry into two,
         # and an empty string sent alone would not count as a rejected entry.
-        networks = list(networks or [])
+        if not isinstance(networks, list):
+            networks = list(networks or [])
         valid = [
             network
             for network in networks
@@ -20,8 +21,7 @@ class IPMatcher:
         ]
         self._network_count = len(networks)
         self._skipped_count = self._network_count - len(valid)
-        self._networks = "\n".join(valid)
-        self._handle = zen_internals.ip_matcher_create(self._networks.encode())
+        self._handle = zen_internals.ip_matcher_create("\n".join(valid).encode())
         if self._handle is not None:
             finalizer = weakref.finalize(
                 self, zen_internals.ip_matcher_free, self._handle
@@ -51,5 +51,4 @@ class IPMatcher:
         return self.rejected_count() == self._network_count
 
     def __reduce__(self):
-        networks = self._networks.split("\n") if self._networks else []
-        return self.__class__, (networks,)
+        raise TypeError("Cannot copy or serialize a native IP matcher")
