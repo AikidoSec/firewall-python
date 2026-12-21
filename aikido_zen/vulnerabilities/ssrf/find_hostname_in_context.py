@@ -2,7 +2,7 @@
 Mainly exports function `find_hostname_in_context`
 """
 
-from aikido_zen.helpers.extract_strings_from_context import extract_strings_per_source
+from aikido_zen.helpers.extract_strings_per_source import extract_strings_per_source
 from .find_hostname_in_userinput import find_hostname_in_userinput
 from .get_hostname_options import get_hostname_options
 from .is_request_to_itself import is_request_to_itself
