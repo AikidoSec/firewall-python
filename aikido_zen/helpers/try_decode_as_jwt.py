@@ -13,7 +13,7 @@ def try_decode_as_jwt(jwt):
     if "." not in jwt:
         return (False, None)
 
-    parts = jwt.split(".")
+    parts = jwt.split(".", 3)
 
     if len(parts) != 3:
         return (False, None)
