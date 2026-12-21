@@ -45,6 +45,22 @@ def extract_strings_and_nesting(obj, path, depth, results):
     path_or_root = path or "."
     nesting = 0
 
+    if isinstance(obj, str):
+        results[obj] = path_or_root
+        jwt = try_decode_as_jwt(obj)
+        if jwt[0]:
+            child_results = {}
+            extract_strings_and_nesting(
+                jwt[1], path + "<jwt>", depth + 1, child_results
+            )
+            for k, v in child_results.items():
+                if k == "iss" or v.endswith("<jwt>.iss"):
+                    # Do not add the issuer of the JWT as a string because it can contain a
+                    # domain / url and produce false positives
+                    continue
+                results[k] = v
+        return nesting
+
     if is_mapping(obj):
         #  Stringifying the dict and adding it as user input is resource intensive
         #  And in most cases shouldn't be necessary.
@@ -67,20 +83,5 @@ def extract_strings_and_nesting(obj, path, depth, results):
 
         if nesting <= MAX_TRAVERSAL_DEPTH:
             results[str(obj)] = path_or_root
-
-    if isinstance(obj, str):
-        results[obj] = path_or_root
-        jwt = try_decode_as_jwt(obj)
-        if jwt[0]:
-            child_results = {}
-            extract_strings_and_nesting(
-                jwt[1], path + "<jwt>", depth + 1, child_results
-            )
-            for k, v in child_results.items():
-                if k == "iss" or v.endswith("<jwt>.iss"):
-                    # Do not add the issuer of the JWT as a string because it can contain a
-                    # domain / url and produce false positives
-                    continue
-                results[k] = v
 
     return nesting
