@@ -33,10 +33,7 @@ def aik_route_func_wrapper(func):
                 return
             request_state = get_request_state(req.scope)
             request_state["route_matched"] = True
-            try:
-                await extract_data_from_request(req)
-            except Exception as e:
-                logger.debug("Exception occurred whilst reading starlette body : %s", e)
+            await extract_data_from_request(req)
         except Exception as e:
             logger.debug("Exception occurred in pre_response stage starlette : %s", e)
 
