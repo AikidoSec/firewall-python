@@ -21,27 +21,24 @@ class LRUCache:
 
     def get(self, key):
         """Get a value from the cache"""
-        if key in self.cache:
-            # Check if the item is still valid based on TTL
-            if (
-                internal_time.get_unixtime_ms(monotonic=True)
-                - self.cache[key]["startTime"]
-                < self.time_to_live_in_ms
-            ):
-                return self.cache[key]["value"]  # Return the actual value
-            del self.cache[key]
+        if key not in self.cache:
+            return None
+
+        created_at, value = self.cache[key]
+        age = internal_time.get_unixtime_ms(monotonic=True) - created_at
+        if age < self.time_to_live_in_ms:
+            return value
+
+        del self.cache[key]
         return None
 
     def set(self, key, value):
         """Set a value in the cache based on the key"""
         if key in self.cache:
-            del self.cache[key]  # Remove the existing item
+            self.cache.move_to_end(key)
         elif len(self.cache) >= self.max_items:
-            self.cache.popitem(last=False)  # Remove the oldest item
-        self.cache[key] = {
-            "value": value,
-            "startTime": internal_time.get_unixtime_ms(monotonic=True),
-        }  # Store value and timestamp
+            self.cache.popitem(last=False)
+        self.cache[key] = (internal_time.get_unixtime_ms(monotonic=True), value)
 
     def clear(self):
         """Clear the cache entirely"""
