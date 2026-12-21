@@ -13,5 +13,10 @@ def pre_response_middleware(request):
 
         # A blocked request never reaches Django's view hook to count the hit.
         get_cache().stats.increment_total_hits()
-        return HttpResponse(response[0], status=response[1])
+        blocked = HttpResponse(response[0], status=response[1])
+        closers = getattr(blocked, "_resource_closers", None)
+        if closers is not None:
+            # A blocked request skips get_response, which adds this closer.
+            closers.append(request.close)
+        return blocked
     return None

@@ -16,7 +16,13 @@ from asgiref.testing import ApplicationCommunicator
 from django.conf import settings
 from django.core.handlers.asgi import ASGIHandler
 from django.core.handlers.wsgi import WSGIHandler
-from django.http import FileResponse, HttpResponse, JsonResponse, StreamingHttpResponse
+from django.http import (
+    FileResponse,
+    HttpRequest,
+    HttpResponse,
+    JsonResponse,
+    StreamingHttpResponse,
+)
 from django.test import Client, override_settings
 from django.urls import path
 
@@ -455,6 +461,18 @@ def test_a_blocked_ip_is_blocked_when_a_middleware_answers_every_request():
     block_ips("127.0.0.1")
     with override_settings(MIDDLEWARE=[f"{__name__}.answer_every_request_itself"]):
         assert Client().get("/free").status_code == 403
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_a_blocked_request_is_closed_with_its_response(asgi, monkeypatch):
+    block_ips("1.1.1.1", "127.0.0.1")
+    closed = []
+    close = HttpRequest.close
+    monkeypatch.setattr(
+        HttpRequest, "close", lambda request: closed.append(request) or close(request)
+    )
+    assert get_status("/free", asgi) == 403
+    assert len(closed) == 1
 
 
 def test_a_blocked_request_is_counted_once():
