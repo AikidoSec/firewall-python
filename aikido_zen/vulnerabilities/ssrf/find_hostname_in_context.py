@@ -2,7 +2,9 @@
 Mainly exports function `find_hostname_in_context`
 """
 
-from aikido_zen.helpers.extract_strings_from_context import extract_strings_from_context
+from itertools import filterfalse
+
+from aikido_zen.helpers.extract_strings_from_context import extract_strings_per_source
 from .find_hostname_in_userinput import find_hostname_in_userinput
 from .get_hostname_options import get_hostname_options
 from .is_request_to_itself import is_request_to_itself
@@ -25,11 +27,16 @@ def find_hostname_in_context(hostname, context: Context, port):
     # Gets the different hostname options: with/without punycode, with/without brackets for IPv6
     hostname_options = get_hostname_options(hostname)
 
-    for user_input, path, source in extract_strings_from_context(context):
-        found = find_hostname_in_userinput(user_input, hostname_options, port)
-        if found:
-            return {
-                "source": source,
-                "pathToPayload": path,
-                "payload": user_input,
-            }
+    # A bare number can itself be a hostname, e.g. an IPv4 address in decimal.
+    numeric_host = any(host.isdecimal() for host in hostname_options)
+    for source, user_inputs in extract_strings_per_source(context):
+        inputs = (
+            user_inputs if numeric_host else filterfalse(str.isdecimal, user_inputs)
+        )
+        for user_input in inputs:
+            if find_hostname_in_userinput(user_input, hostname_options, port):
+                return {
+                    "source": source,
+                    "pathToPayload": user_inputs[user_input],
+                    "payload": user_input,
+                }
