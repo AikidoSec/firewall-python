@@ -18,12 +18,9 @@ def extract_strings_from_context(context):
 
 
 def extract_strings_per_source(context):
-    """Returns [(source, {userinput: path}), ...] for every source of the context"""
-    results = []
+    """Yield each source and its mapping of input strings to payload paths."""
     for source in SOURCES:
         if hasattr(context, source):
-            user_inputs = extract_strings_from_user_input_cached(
+            yield source, extract_strings_from_user_input_cached(
                 getattr(context, source), source
             )
-            results.append((source, user_inputs))
-    return results

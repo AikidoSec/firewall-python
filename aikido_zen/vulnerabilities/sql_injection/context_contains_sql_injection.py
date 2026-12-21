@@ -2,6 +2,8 @@
 This will check the context of the request for SQL Injections
 """
 
+from itertools import filterfalse
+
 from aikido_zen.helpers.extract_strings_from_context import extract_strings_per_source
 from aikido_zen.vulnerabilities.sql_injection import detect_sql_injection
 
@@ -16,9 +18,9 @@ def context_contains_sql_injection(sql, operation, context, dialect):
     query = sql.lower()
     query_length = len(query)
     for source, user_inputs in extract_strings_per_source(context):
-        for user_input in user_inputs:
-            if len(user_input) <= query_length and user_input.isdecimal():
-                continue
+        # The detector already ignores purely numeric inputs. Avoid normalizing
+        # and searching the query for each ID in a large form.
+        for user_input in filterfalse(str.isdecimal, user_inputs):
             value = user_input.strip()
             if len(value) > query_length or value.lower() not in query:
                 continue
