@@ -34,7 +34,7 @@ class FirewallLists:
             if entry["iplist"].has(ip):
                 keys.append(entry["key"])
                 reason = reason or entry["description"]
-        if keys:
+        if keys and stats is not None:
             stats.on_ip_address_matches(keys)
         return reason
 
@@ -44,7 +44,7 @@ class FirewallLists:
 
         match = self._cached_match if len(ua) <= 512 else self._match_user_agent
         blocked, keys = match(ua)
-        if keys:
+        if keys and stats is not None:
             stats.on_user_agent_matches(keys)
         return blocked
 
