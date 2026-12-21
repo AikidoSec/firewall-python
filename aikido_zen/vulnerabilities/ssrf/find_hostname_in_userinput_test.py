@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import pytest
 from .find_hostname_in_userinput import (
     find_hostname_in_userinput as _find_hostname_in_userinput,
@@ -24,6 +26,26 @@ def test_returns_false_if_hostname_is_empty():
 
 def test_it_parses_hostname_from_user_input():
     assert find_hostname_in_userinput("http://localhost", "localhost") is True
+
+
+def test_unrelated_input_skips_url_parsing():
+    with patch(
+        "aikido_zen.vulnerabilities.ssrf.find_hostname_in_userinput.try_parse_url"
+    ) as parse:
+        assert find_hostname_in_userinput("12345", "localhost") is False
+        parse.assert_not_called()
+
+
+@pytest.mark.parametrize("value", ["http://local%68ost", "http://local\thost"])
+def test_hostname_only_visible_after_decoding_or_parsing(value):
+    assert find_hostname_in_userinput(value, "localhost") is True
+
+
+def test_hostname_in_path_does_not_match():
+    assert (
+        find_hostname_in_userinput("https://example.com/localhost", "localhost")
+        is False
+    )
 
 
 def test_it_parses_special_ip():

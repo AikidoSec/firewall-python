@@ -18,6 +18,17 @@ def find_hostname_in_userinput(user_input, hostname_options: List[str], port=Non
     if len(hostname_options) == 0:
         return False
 
+    # Decoding escapes or removing control characters can reveal a hostname
+    # that does not appear literally in the input.
+    if (
+        len(hostname_options) == 1
+        and user_input.isascii()
+        and "%" not in user_input
+        and user_input.isprintable()
+        and hostname_options[0] not in user_input.lower()
+    ):
+        return False
+
     variants = [user_input, f"http://{user_input}", f"https://{user_input}"]
     unquoted_user_input = unquote(user_input)
     if unquoted_user_input != user_input:
