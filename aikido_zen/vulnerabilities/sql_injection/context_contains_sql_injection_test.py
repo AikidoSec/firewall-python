@@ -78,3 +78,13 @@ def test_checks_padded_input_after_numeric_ids():
 
     assert result["payload"] == payload
     assert result["pathToPayload"] == ".key1.[2]"
+
+
+def test_checks_inputs_after_a_non_string_key():
+    context = test_utils.generate_context(value={1: 0, "name": "1 OR 1=1"})
+
+    result = context_contains_sql_injection(
+        "SELECT * FROM users WHERE id = 1 OR 1=1", "mysqlclient.query", context, "mysql"
+    )
+
+    assert result["pathToPayload"] == ".key1.name"
