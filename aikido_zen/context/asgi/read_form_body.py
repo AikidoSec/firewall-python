@@ -1,5 +1,7 @@
 """Exports FormBody"""
 
+from collections import deque
+
 from ..wsgi.read_form_body import parse_form_headers
 
 FORM_HEADERS = {
@@ -19,13 +21,13 @@ class FormBody:
     def __init__(self, scope, receive):
         self.scope = scope
         self.receive_from_server = receive
-        self.messages = []
+        self.messages = deque()
 
     async def read(self, max_bytes):
         headers = {
-            FORM_HEADERS[name]: value.decode("latin-1")
+            FORM_HEADERS[name.lower()]: value.decode("latin-1")
             for name, value in self.scope["headers"]
-            if name in FORM_HEADERS
+            if name.lower() in FORM_HEADERS
         }
         form = parse_form_headers(headers, max_bytes)
         if form is None:
@@ -43,5 +45,5 @@ class FormBody:
 
     async def receive(self):
         if self.messages:
-            return self.messages.pop(0)
+            return self.messages.popleft()
         return await self.receive_from_server()

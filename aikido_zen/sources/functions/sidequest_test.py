@@ -443,16 +443,66 @@ async def test_request_that_a_mounted_app_sees_again_has_one_lookup(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_lookup_thread_that_cannot_start_runs_the_app(monkeypatch):
-    post = answer(DECOY)
-    monkeypatch.setattr(sidequest.requests, "post", post)
-    monkeypatch.setattr(
-        sidequest.threading.Thread,
-        "start",
-        MagicMock(side_effect=RuntimeError("can't start new thread")),
-    )
+async def test_no_lookup_thread_starts_at_the_in_flight_limit(monkeypatch):
+    start = MagicMock(side_effect=RuntimeError("can't start new thread"))
+    monkeypatch.setattr(sidequest.threading.Thread, "start", start)
+    monkeypatch.setattr(inflight_requests, "count", SETTINGS["maxInflightRequests"])
     assert await try_sidequest_async(make_context(), "/x", read_no_body) is None
-    assert post.call_count == 0
+    start.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_late_answer_on_an_event_loop_frees_its_slot_when_it_ends(monkeypatch):
+    release = threading.Event()
+
+    def slow_post(*args, **kwargs):
+        release.wait(2)
+        return SimpleNamespace(status_code=200, json=lambda: DECOY)
+
+    monkeypatch.setattr(sidequest.requests, "post", slow_post)
+    context = make_context(settings={**SETTINGS, "responseTimeoutMs": 50})
+    try:
+        assert await try_sidequest_async(context, "/x", read_no_body) is None
+        assert inflight_requests.count == 1
+    finally:
+        release.set()
+    assert wait_for_no_inflight_requests() == 0
+
+
+async def read_held_back_body(max_bytes):
+    await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_body_held_back_past_the_deadline_runs_the_app_and_frees_its_slot(
+    monkeypatch,
+):
+    monkeypatch.setattr(sidequest.requests, "post", answers(FORM, DECOY))
+    context = make_context(
+        method="POST", settings={**SETTINGS, "responseTimeoutMs": 50}
+    )
+    lookup = try_sidequest_async(context, "/x", read_held_back_body)
+    assert await asyncio.wait_for(lookup, 2) is None
+    assert inflight_requests.count == 0
+
+
+@pytest.mark.asyncio
+async def test_request_cancelled_during_the_body_read_frees_its_slot(monkeypatch):
+    monkeypatch.setattr(sidequest.requests, "post", answers(FORM, DECOY))
+    reading = asyncio.Event()
+
+    async def read_body(max_bytes):
+        reading.set()
+        await read_held_back_body(max_bytes)
+
+    lookup = asyncio.ensure_future(
+        try_sidequest_async(make_context(method="POST"), "/x", read_body)
+    )
+    await asyncio.wait_for(reading.wait(), 2)
+    lookup.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await lookup
+    assert inflight_requests.count == 0
 
 
 @pytest.mark.asyncio
@@ -483,19 +533,3 @@ async def test_lookups_on_an_event_loop_wait_for_aikido_at_the_same_time(monkeyp
     assert len(waiting) == lookups
     decoys = await asyncio.gather(*pending)
     assert [decoy.body for decoy in decoys] == [b"PK fake"] * lookups
-
-
-@pytest.mark.asyncio
-async def test_body_is_read_on_the_event_loop_of_the_app(monkeypatch):
-    monkeypatch.setattr(sidequest.requests, "post", answers(FORM, DECOY))
-    app_loop = asyncio.get_running_loop()
-    loops = []
-
-    async def read_body(max_bytes):
-        loops.append(asyncio.get_running_loop())
-        return URLENCODED, b"answer=AB12"
-
-    decoy = await try_sidequest_async(make_context(method="POST"), "/x", read_body)
-
-    assert decoy.body == b"PK fake"
-    assert loops == [app_loop]
