@@ -83,3 +83,10 @@ async def test_other_bodies_are_not_read(scope):
     assert await read(form_body) is None
     assert calls == []
     assert await form_body.receive() == request(b"answer=AB12")
+
+
+@pytest.mark.asyncio
+async def test_header_names_in_any_case_are_read():
+    scope = {"headers": [(b"Content-Type", FORM.encode()), (b"Content-Length", b"11")]}
+    receive, _ = make_receive(request(b"answer=AB12"))
+    assert await read(FormBody(scope, receive)) == (FORM, b"answer=AB12")

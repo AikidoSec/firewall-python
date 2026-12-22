@@ -3,7 +3,6 @@
 import asyncio
 import base64
 import concurrent.futures
-import contextvars
 import json
 import os
 import re
@@ -67,22 +66,9 @@ def try_sidequest(context, raw_path, read_body):
     `read_body(max_bytes)` returns the media type and body of a possible form, or None. It
     is only called when Aikido answers with a form, and only the fields it asks for are sent.
     """
-    if not raw_path:
+    decoy_request = decoy_request_for(context, raw_path)
+    if decoy_request is None:
         return None
-    if is_protection_forced_off_cached(context):
-        return None
-    # An app mounted in a Starlette app sees the same request, which already had its lookup.
-    outer_request = outer_request_state.get()
-    if outer_request is not None:
-        if outer_request.get("tried_sidequest"):
-            return None
-        outer_request["tried_sidequest"] = True
-
-    decoy_request = {
-        "ipAddress": context.remote_address,
-        "method": context.method,
-        "path": raw_path,
-    }
     try:
         return parse_decoy(
             fetch_decoy(decoy_request, read_body, context.sidequest_settings)
@@ -93,35 +79,43 @@ def try_sidequest(context, raw_path, read_body):
 
 
 async def try_sidequest_async(context, raw_path, read_body):
-    """
-    try_sidequest for an app on an asyncio event loop, where `read_body` is a coroutine function.
-    Each lookup gets a thread of its own, because the loop's executor has a fixed number of
-    threads, which asyncio's DNS lookups also use, so lookups there would wait past their deadline.
-    """
+    """try_sidequest for an app on an asyncio loop, where `read_body` is a coroutine function"""
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         # Starlette and Quart also run on Trio, which has no asyncio loop to wait on.
         return None
-    future = concurrent.futures.Future()
-    run = contextvars.copy_context().run
-
-    def read_body_on_loop(max_bytes):
-        return asyncio.run_coroutine_threadsafe(read_body(max_bytes), loop).result()
-
-    def lookup():
-        if future.set_running_or_notify_cancel():
-            try:
-                result = run(try_sidequest, context, raw_path, read_body_on_loop)
-                future.set_result(result)
-            except BaseException as e:
-                future.set_exception(e)
-
-    try:
-        threading.Thread(target=lookup, daemon=True).start()
-    except RuntimeError:
+    decoy_request = decoy_request_for(context, raw_path)
+    if decoy_request is None:
         return None
-    return await asyncio.wrap_future(future)
+    try:
+        return parse_decoy(
+            await fetch_decoy_async(
+                decoy_request, read_body, context.sidequest_settings
+            )
+        )
+    except Exception as e:
+        logger.debug("Failed to serve Sidequest decoy: %s", type(e).__name__)
+        return None
+
+
+def decoy_request_for(context, raw_path):
+    """Returns what Aikido gets to look up the request, or None when the request has no lookup"""
+    if not raw_path:
+        return None
+    if is_protection_forced_off_cached(context):
+        return None
+    # An app mounted in a Starlette app sees the same request, which already had its lookup.
+    outer_request = outer_request_state.get()
+    if outer_request is not None:
+        if outer_request.get("tried_sidequest"):
+            return None
+        outer_request["tried_sidequest"] = True
+    return {
+        "ipAddress": context.remote_address,
+        "method": context.method,
+        "path": raw_path,
+    }
 
 
 async def send_decoy(send, decoy):
@@ -152,21 +146,59 @@ def fetch_decoy(decoy_request, read_body, settings):
             return answer
         # Aikido only answers with a form on its own routes, so no app route waits on this read.
         form_body = read_body(settings["maxBodySizeBytes"])
-        if not form_body:
+        submission = submission_for(decoy_request, form, form_body)
+        if submission is None:
             return None
-        fields = extract_form_fields(form_body, form["bodyFields"])
-        if fields is None:
-            return None
-        submission = {
-            "ipAddress": decoy_request["ipAddress"],
-            "continuationId": form["continuationId"],
-            "bodyFields": fields,
-        }
         call = start_call(token, deadline, "submit", submission)
         return wait_for_answer(call, deadline)
     finally:
         # Only the last call can still run. It holds the slot until it ends, even past the deadline.
         call.add_done_callback(lambda _: inflight_requests.finish())
+
+
+async def fetch_decoy_async(decoy_request, read_body, settings):
+    """
+    fetch_decoy for an event loop, where the body read also ends at the deadline. The calls
+    keep threads of their own, because the loop's executor has a fixed number of threads,
+    which asyncio's DNS lookups also use, so calls there would wait past their deadline.
+    """
+    token = get_token_from_env()
+    if not token:
+        return None
+    if not inflight_requests.start(settings["maxInflightRequests"]):
+        return None
+
+    deadline = time.monotonic() + settings["responseTimeoutMs"] / 1000
+    call = start_call(token, deadline, "response", decoy_request)
+    try:
+        answer = await wait_for_answer_async(call, deadline)
+        form = parse_form(answer)
+        if not form:
+            return answer
+        form_body = await asyncio.wait_for(
+            read_body(settings["maxBodySizeBytes"]), deadline - time.monotonic()
+        )
+        submission = submission_for(decoy_request, form, form_body)
+        if submission is None:
+            return None
+        call = start_call(token, deadline, "submit", submission)
+        return await wait_for_answer_async(call, deadline)
+    finally:
+        call.add_done_callback(lambda _: inflight_requests.finish())
+
+
+def submission_for(decoy_request, form, form_body):
+    """Returns what Aikido gets to check the form, or None when the body has no usable form"""
+    if not form_body:
+        return None
+    fields = extract_form_fields(form_body, form["bodyFields"])
+    if fields is None:
+        return None
+    return {
+        "ipAddress": decoy_request["ipAddress"],
+        "continuationId": form["continuationId"],
+        "bodyFields": fields,
+    }
 
 
 def start_call(token, deadline, route, payload):
@@ -207,6 +239,12 @@ def wait_for_answer(call, deadline):
     except concurrent.futures.TimeoutError:
         return None
     return data if time.monotonic() <= deadline else None
+
+
+async def wait_for_answer_async(call, deadline):
+    # asyncio.wait_for would cancel the call, which frees its slot while its thread still runs.
+    await asyncio.wait([asyncio.wrap_future(call)], timeout=deadline - time.monotonic())
+    return call.result() if call.done() and time.monotonic() <= deadline else None
 
 
 def parse_form(data):
