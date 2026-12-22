@@ -26,6 +26,8 @@ class Sidequest:
         self.publish = publish
         # The poll and the realtime stream apply updates from different threads.
         self.lock = threading.Lock()
+        # Wakes the poll thread to fetch now, so the thread that asks never waits for the fetch.
+        self.refresh = threading.Event()
 
     def apply_config(self, config):
         if not is_valid_config(config):
@@ -57,8 +59,11 @@ class Sidequest:
 
         with self.lock:
             snapshot = self.snapshot
-            # A change only applies on top of a config, so it can't enable IPs before one arrived.
-            if snapshot is NO_CONFIG or change["updatedAt"] <= snapshot.updated_at:
+            # A change applies on top of a config. Without one, fetch the config, which includes it.
+            if snapshot is NO_CONFIG:
+                self.refresh.set()
+                return
+            if change["updatedAt"] <= snapshot.updated_at:
                 return
             self.replace_snapshot(
                 snapshot._replace(

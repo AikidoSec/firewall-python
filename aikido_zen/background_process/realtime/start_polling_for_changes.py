@@ -3,7 +3,6 @@ Mainly exports `start_polling_for_changes` function
 """
 
 import threading
-import time
 
 from aikido_zen.helpers.token import Token
 from aikido_zen.helpers.logging import logger
@@ -77,6 +76,8 @@ def poll_for_changes(
 
 
 def poll_for_sidequest(connection_manager):
+    refresh = connection_manager.sidequest.refresh
     while True:
+        refresh.clear()
         connection_manager.update_sidequest()
-        time.sleep(POLL_FOR_CONFIG_CHANGES_INTERVAL)
+        refresh.wait(POLL_FOR_CONFIG_CHANGES_INTERVAL)

@@ -41,7 +41,7 @@ def listen_for_config_updates(connection_manager, event_scheduler):
         if now - last_sidequest_refresh_at < CONFIG_REFRESH_THROTTLE_SECONDS:
             return
         last_sidequest_refresh_at = now
-        connection_manager.update_sidequest()
+        connection_manager.sidequest.refresh.set()
 
     def config_update_arrived_too_fast():
         nonlocal last_config_refresh_started_at

@@ -131,9 +131,10 @@ def test_invalid_or_older_ip_changes_are_ignored(change):
     assert not worker.sidequest.settings_for_ip("5.6.7.8")
 
 
-def test_ip_changes_before_the_first_config_are_ignored():
+def test_ip_changes_before_the_first_config_are_ignored_and_ask_for_a_fetch():
     sidequest, worker = sidequest_and_worker()
     sidequest.apply_ip_changes({"added": ["5.6.7.8"], "removed": [], "updatedAt": 1})
+    assert sidequest.refresh.is_set()
     sidequest.apply_config(config())
     assert not worker.sidequest.settings_for_ip("5.6.7.8")
 
