@@ -2,6 +2,7 @@ import pytest
 import requests
 import time
 from .server.check_events_from_mock import fetch_events_from_mock, validate_started_event, filter_on_event_type, wait_for_heartbeats
+from .server.check_sidequest import check_decoy_is_served, check_form_submit_serves_the_next_decoy, check_form_miss_still_blocks_sql_injection
 # e2e tests for flask_mysql sample app
 base_url_fw = "http://localhost:8086"
 base_url_nofw = "http://localhost:8087"
@@ -176,70 +177,14 @@ def test_firewall_list_hits_in_heartbeat():
 
 
 def test_sidequest_serves_a_decoy_to_a_sidequest_ip():
-    import base64
-
-    decoy = {
-        "kind": "decoy",
-        "status": 200,
-        "headers": {"Content-Type": "text/plain", "Content-Length": "999", "Transfer-Encoding": "chunked"},
-        "bodyBase64": base64.b64encode(b"backup index").decode(),
-    }
-    requests.post("http://localhost:5000/mock/sidequest/decoys", json={"/backups.zip": decoy})
-
-    res = requests.get(base_url_fw + "/backups.zip?x=1", headers={"X-Forwarded-For": "45.33.32.156"})
-    assert res.status_code == 200
-    assert res.text == "backup index"
-    assert res.headers["Cache-Control"] == "no-store"
-    assert res.headers["Content-Length"] == str(len("backup index"))
-    assert "Transfer-Encoding" not in res.headers
-
-    res = requests.head(base_url_fw + "/backups.zip", headers={"X-Forwarded-For": "45.33.32.156"})
-    assert res.status_code == 200
-    assert res.text == ""
-    assert res.headers["Content-Length"] == str(len("backup index"))
-
-    res = requests.get(base_url_fw + "/backups.zip", headers={"X-Forwarded-For": "45.33.32.157"})
-    assert res.status_code == 404
-
-    lookups = requests.get("http://localhost:5000/mock/sidequest/lookups").json()
-    assert {"ipAddress": "45.33.32.156", "method": "GET", "path": "/backups.zip"} in lookups
-    assert all(lookup["ipAddress"] == "45.33.32.156" for lookup in lookups)
+    check_decoy_is_served(base_url_fw)
 
 
 def test_sidequest_form_submit_serves_the_next_decoy():
-    import base64
-
-    form = {"kind": "form", "continuationId": "c1", "bodyFields": ["answer"]}
-    download = {"kind": "decoy", "status": 200, "headers": {}, "bodyBase64": base64.b64encode(b"download").decode()}
-    requests.post("http://localhost:5000/mock/sidequest/decoys", json={"/create": form, "c1": download})
-
-    res = requests.post(
-        base_url_fw + "/create",
-        data={"answer": "AB12", "dog_name": "not sent"},
-        headers={"X-Forwarded-For": "45.33.32.156"},
-    )
-    assert res.status_code == 200
-    assert res.text == "download"
-
-    lookups = requests.get("http://localhost:5000/mock/sidequest/lookups").json()
-    assert lookups[-1] == {"ipAddress": "45.33.32.156", "continuationId": "c1", "bodyFields": {"answer": "AB12"}}
+    check_form_submit_serves_the_next_decoy(base_url_fw + "/create")
 
 
 def test_sidequest_form_miss_still_blocks_sql_injection_in_the_body():
-    form = {"kind": "form", "continuationId": "c1", "bodyFields": ["answer"]}
-    requests.post("http://localhost:5000/mock/sidequest/decoys", json={"/create": form})
-    attacks_before = len(filter_on_event_type(fetch_events_from_mock("http://localhost:5000"), "detected_attack"))
-
-    dog_name = 'Sidequest bobby", 1); -- '
-    res = requests.post(
-        base_url_fw + "/create",
-        data={"answer": "AB12", "dog_name": dog_name},
-        headers={"X-Forwarded-For": "45.33.32.156"},
-    )
-    assert res.status_code == 500
-
-    time.sleep(5)  # Wait for attack to be reported
-    attacks = filter_on_event_type(fetch_events_from_mock("http://localhost:5000"), "detected_attack")
-    assert len(attacks) == attacks_before + 1
-    assert attacks[-1]["attack"]["pathToPayload"] == ".dog_name"
-    assert attacks[-1]["attack"]["payload"] == '"Sidequest bobby\\", 1); -- "'
+    attack = check_form_miss_still_blocks_sql_injection(base_url_fw + "/create", 'Sidequest bobby", 1); -- ')
+    assert attack["pathToPayload"] == ".dog_name"
+    assert attack["payload"] == '"Sidequest bobby\\", 1); -- "'

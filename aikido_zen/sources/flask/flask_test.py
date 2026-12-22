@@ -7,6 +7,7 @@ import aikido_zen.sources.flask
 from aikido_zen.background_process.ipc import IPCClient
 from aikido_zen.context import current_context, get_current_context
 from aikido_zen.thread.thread_cache import get_cache
+from aikido_zen.test_utils import fake_sidequest
 
 sample_environ = {
     "REQUEST_METHOD": "POST",
@@ -340,34 +341,12 @@ def test_blocked_before_flask_releases_outer_request(body_app, monkeypatch):
 
 @pytest.fixture
 def sidequest_app(monkeypatch):
-    from types import SimpleNamespace
     from flask import Flask
 
-    import aikido_zen.sources.functions.sidequest as sidequest
-
-    lookups = []
-    answers = []
-
-    def post(url, json, headers, timeout):
-        lookups.append(json if url.endswith("/response") else {"submit": json})
-        data = answers.pop(0)
-        return SimpleNamespace(status_code=200 if data else 204, json=lambda: data)
-
-    monkeypatch.setenv("AIKIDO_TOKEN", "AIK_test")
-    monkeypatch.setattr(sidequest.requests, "post", post)
     IPCClient.reset()
     current_context.set(None)
     get_cache().reset()
-    get_cache().apply_sidequest(
-        {
-            "ips": ["1.2.3.4"],
-            "settings": {
-                "responseTimeoutMs": 500,
-                "maxBodySizeBytes": 4096,
-                "maxInflightRequests": 2,
-            },
-        }
-    )
+    lookups, answers = fake_sidequest(monkeypatch, ["1.2.3.4"])
     yield Flask(__name__), lookups, answers
     get_cache().reset()
     current_context.set(None)

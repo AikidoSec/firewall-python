@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import http.server
 import json
@@ -14,7 +15,13 @@ import aikido_zen.sinks.socket  # Import to ensure patching
 import aikido_zen.sources.functions.sidequest as sidequest
 from aikido_zen.context import Context, current_context
 from aikido_zen.thread.thread_cache import get_cache
-from .sidequest import try_sidequest, inflight_requests, parse_decoy
+from .request_handler import outer_request_state
+from .sidequest import (
+    try_sidequest,
+    try_sidequest_async,
+    inflight_requests,
+    parse_decoy,
+)
 
 SETTINGS = {
     "responseTimeoutMs": 500,
@@ -95,6 +102,7 @@ def test_serves_a_decoy_with_its_headers_and_no_store(monkeypatch):
     assert decoy.headers == [
         ("Content-Type", "application/zip"),
         ("Cache-Control", "no-store"),
+        ("Content-Length", "7"),
     ]
     assert decoy.body == b"PK fake"
     assert post.call_args.kwargs["json"] == {
@@ -279,7 +287,7 @@ def test_invalid_decoys_are_ignored(data):
 def test_decoy_without_headers_or_body():
     assert parse_decoy({"kind": "decoy", "status": 204, "headers": None}) == (
         204,
-        [("Cache-Control", "no-store")],
+        [("Cache-Control", "no-store"), ("Content-Length", "0")],
         b"",
     )
 
@@ -405,3 +413,89 @@ def test_no_form_submit_after_the_deadline(monkeypatch):
     assert try_sidequest(context, "/backups.zip", slow_read_body) is None
     assert wait_for_no_inflight_requests() == 0
     assert post.call_count == 1
+
+
+def test_body_that_cannot_be_read_runs_the_app(monkeypatch):
+    post = answers(FORM, DECOY)
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    read_body = MagicMock(side_effect=OSError("client left"))
+
+    assert try_sidequest(make_context(method="POST"), "/backups.zip", read_body) is None
+    assert post.call_count == 1
+    assert wait_for_no_inflight_requests() == 0
+
+
+async def read_no_body(max_bytes):
+    return None
+
+
+@pytest.mark.asyncio
+async def test_request_that_a_mounted_app_sees_again_has_one_lookup(monkeypatch):
+    post = answer(None, 204)
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    token = outer_request_state.set({})
+    try:
+        assert await try_sidequest_async(make_context(), "/x", read_no_body) is None
+        assert await try_sidequest_async(make_context(), "/x", read_no_body) is None
+    finally:
+        outer_request_state.reset(token)
+    assert post.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_lookup_thread_that_cannot_start_runs_the_app(monkeypatch):
+    post = answer(DECOY)
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    monkeypatch.setattr(
+        sidequest.threading.Thread,
+        "start",
+        MagicMock(side_effect=RuntimeError("can't start new thread")),
+    )
+    assert await try_sidequest_async(make_context(), "/x", read_no_body) is None
+    assert post.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_lookups_on_an_event_loop_wait_for_aikido_at_the_same_time(monkeypatch):
+    executor_threads = min(32, (os.cpu_count() or 1) + 4)
+    lookups = executor_threads + 1
+    waiting = []
+    answer_sent = threading.Event()
+
+    def post(*args, **kwargs):
+        waiting.append(1)
+        answer_sent.wait(2)
+        return SimpleNamespace(status_code=200, json=lambda: DECOY)
+
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    settings = {**SETTINGS, "responseTimeoutMs": 2000, "maxInflightRequests": lookups}
+    pending = [
+        asyncio.ensure_future(
+            try_sidequest_async(make_context(settings=settings), "/x", read_no_body)
+        )
+        for _ in range(lookups)
+    ]
+    deadline = time.monotonic() + 1
+    while len(waiting) < lookups and time.monotonic() < deadline:
+        await asyncio.sleep(0.01)
+    answer_sent.set()
+
+    assert len(waiting) == lookups
+    decoys = await asyncio.gather(*pending)
+    assert [decoy.body for decoy in decoys] == [b"PK fake"] * lookups
+
+
+@pytest.mark.asyncio
+async def test_body_is_read_on_the_event_loop_of_the_app(monkeypatch):
+    monkeypatch.setattr(sidequest.requests, "post", answers(FORM, DECOY))
+    app_loop = asyncio.get_running_loop()
+    loops = []
+
+    async def read_body(max_bytes):
+        loops.append(asyncio.get_running_loop())
+        return URLENCODED, b"answer=AB12"
+
+    decoy = await try_sidequest_async(make_context(method="POST"), "/x", read_body)
+
+    assert decoy.body == b"PK fake"
+    assert loops == [app_loop]

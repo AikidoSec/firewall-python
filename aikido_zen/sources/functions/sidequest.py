@@ -1,7 +1,9 @@
-"""Exports try_sidequest, which asks Aikido for a decoy for a Sidequest IP"""
+"""Exports try_sidequest, try_sidequest_async and send_decoy"""
 
+import asyncio
 import base64
 import concurrent.futures
+import contextvars
 import json
 import os
 import re
@@ -18,10 +20,11 @@ from aikido_zen.helpers.is_protection_forced_off_cached import (
 from aikido_zen.helpers.logging import logger
 from aikido_zen.helpers.token import get_token_from_env
 from aikido_zen.helpers.urls.get_api_url import get_api_url
+from .request_handler import outer_request_state
 
 Decoy = namedtuple("Decoy", ["status", "headers", "body"])
 
-# The server frames the body it sends itself, and decoys are never cached.
+# Content-Length is set from the decoded body, no trailer is sent, and decoys are never cached.
 DROPPED_HEADERS = {"content-length", "trailer", "cache-control"}
 HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 INVALID_HEADER_VALUE = re.compile(r"[^\t\x20-\x7e\x80-\xff]")
@@ -68,6 +71,12 @@ def try_sidequest(context, raw_path, read_body):
         return None
     if is_protection_forced_off_cached(context):
         return None
+    # An app mounted in a Starlette app sees the same request, which already had its lookup.
+    outer_request = outer_request_state.get()
+    if outer_request is not None:
+        if outer_request.get("tried_sidequest"):
+            return None
+        outer_request["tried_sidequest"] = True
 
     decoy_request = {
         "ipAddress": context.remote_address,
@@ -81,6 +90,49 @@ def try_sidequest(context, raw_path, read_body):
     except Exception as e:
         logger.debug("Failed to serve Sidequest decoy: %s", type(e).__name__)
         return None
+
+
+async def try_sidequest_async(context, raw_path, read_body):
+    """
+    try_sidequest for an app on an asyncio event loop, where `read_body` is a coroutine function.
+    Each lookup gets a thread of its own, because the loop's executor has a fixed number of
+    threads, which asyncio's DNS lookups also use, so lookups there would wait past their deadline.
+    """
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        # Starlette and Quart also run on Trio, which has no asyncio loop to wait on.
+        return None
+    future = concurrent.futures.Future()
+    run = contextvars.copy_context().run
+
+    def read_body_on_loop(max_bytes):
+        return asyncio.run_coroutine_threadsafe(read_body(max_bytes), loop).result()
+
+    def lookup():
+        if future.set_running_or_notify_cancel():
+            try:
+                result = run(try_sidequest, context, raw_path, read_body_on_loop)
+                future.set_result(result)
+            except BaseException as e:
+                future.set_exception(e)
+
+    try:
+        threading.Thread(target=lookup, daemon=True).start()
+    except RuntimeError:
+        return None
+    return await asyncio.wrap_future(future)
+
+
+async def send_decoy(send, decoy):
+    headers = [
+        (name.lower().encode("latin-1"), value.encode("latin-1"))
+        for name, value in decoy.headers
+    ]
+    await send(
+        {"type": "http.response.start", "status": decoy.status, "headers": headers}
+    )
+    await send({"type": "http.response.body", "body": decoy.body, "more_body": False})
 
 
 def fetch_decoy(decoy_request, read_body, settings):
@@ -241,6 +293,7 @@ def parse_decoy(data):
         if name.lower() not in DROPPED_HEADERS and not is_hop_by_hop(name)
     ]
     headers.append(("Cache-Control", "no-store"))
+    headers.append(("Content-Length", str(len(body))))
     return Decoy(status, headers, body)
 
 
