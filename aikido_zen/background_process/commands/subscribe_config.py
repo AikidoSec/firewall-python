@@ -29,8 +29,9 @@ class ConfigSubscriptions:
     def publish_sidequest(self, sidequest):
         snapshot = json.dumps({"sidequest": sidequest}).encode()
         with self._changed:
-            self._sidequest = snapshot
-            self._changed.notify_all()
+            if snapshot != self._sidequest:
+                self._sidequest = snapshot
+                self._changed.notify_all()
 
     def subscribe(self, conn):
         Thread(target=self._send_updates, args=(conn,), daemon=True).start()
