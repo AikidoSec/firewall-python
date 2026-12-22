@@ -1,6 +1,8 @@
 import base64
 import http.server
 import json
+import os
+import signal
 import threading
 import time
 from types import SimpleNamespace
@@ -167,6 +169,32 @@ def test_decoy_request_thread_that_cannot_start_frees_its_slot(monkeypatch):
     )
     assert try_sidequest(make_context(), "/backups.zip") is None
     assert inflight_requests.count == 0
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="fork is not available")
+def test_worker_forked_during_a_decoy_request_can_request_decoys(monkeypatch):
+    release = threading.Event()
+
+    def slow_post(*args, **kwargs):
+        release.wait(2)
+        return SimpleNamespace(status_code=200, json=lambda: DECOY)
+
+    monkeypatch.setattr(sidequest.requests, "post", slow_post)
+    settings = {**SETTINGS, "maxInflightRequests": 1}
+    context = make_context(settings={**settings, "responseTimeoutMs": 50})
+    try:
+        assert try_sidequest(context, "/backups.zip") is None
+        with inflight_requests.lock:
+            pid = os.fork()
+            if pid == 0:
+                signal.alarm(2)
+                sidequest.requests.post = answer(DECOY)
+                decoy = try_sidequest(make_context(settings=settings), "/backups.zip")
+                os._exit(0 if decoy else 1)  # pylint: disable=protected-access
+        assert os.waitpid(pid, 0)[1] == 0
+    finally:
+        release.set()
+    assert wait_for_no_inflight_requests() == 0
 
 
 def test_outbound_blocking_stops_the_decoy_request_and_the_app_runs(monkeypatch):

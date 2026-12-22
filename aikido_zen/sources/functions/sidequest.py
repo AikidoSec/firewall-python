@@ -1,6 +1,7 @@
 """Exports try_sidequest, which asks Aikido for a decoy for a Sidequest IP"""
 
 import base64
+import os
 import re
 import threading
 import time
@@ -27,6 +28,9 @@ class InflightRequests:
     """Counts the decoy requests of this process that haven't finished, also the timed-out ones"""
 
     def __init__(self):
+        self.reset()
+
+    def reset(self):
         self.count = 0
         self.lock = threading.Lock()
 
@@ -43,6 +47,8 @@ class InflightRequests:
 
 
 inflight_requests = InflightRequests()
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=inflight_requests.reset)
 
 
 def try_sidequest(context, raw_path):
