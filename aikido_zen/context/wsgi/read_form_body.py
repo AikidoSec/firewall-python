@@ -15,8 +15,7 @@ def read_form_body(environ, max_bytes):
     media_type = environ.get("CONTENT_TYPE", "").split(";", 1)[0].strip().lower()
     if media_type not in FORM_MEDIA_TYPES:
         return None
-    # Only a body with a known length is read, so that a large or chunked upload is never
-    # buffered here. Some servers keep Content-Length on a chunked body, where it isn't its length.
+    # Some servers keep Content-Length on a chunked body, where it isn't the body's length.
     if environ.get("HTTP_TRANSFER_ENCODING"):
         return None
     try:
@@ -27,7 +26,6 @@ def read_form_body(environ, max_bytes):
         return None
 
     # A WSGI read can return fewer bytes than asked for, so read until the body ends.
-    # A body shorter than its Content-Length isn't a complete form.
     stream = environ["wsgi.input"]
     body = bytearray()
     while len(body) < length:
