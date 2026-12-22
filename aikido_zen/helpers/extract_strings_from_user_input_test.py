@@ -6,6 +6,7 @@ from aikido_zen.helpers.extract_strings_from_user_input import (
     extract_strings_from_user_input,
     extract_strings_from_user_input_cached,
 )
+from aikido_zen.helpers.try_decode_as_jwt import try_decode_as_jwt
 from collections import OrderedDict, ChainMap
 
 
@@ -212,6 +213,17 @@ def test_decodes_jwts_in_arrays():
     inputs = extract_strings_from_user_input({"tokens": ["1", jwt]})
     assert inputs[jwt] == ".tokens.[1]"
     assert inputs["$ne"] == ".tokens.[1]<jwt>.username"
+
+
+def test_decodes_only_strings_with_a_dot():
+    with patch(
+        "aikido_zen.helpers.extract_strings_from_user_input.try_decode_as_jwt",
+        wraps=try_decode_as_jwt,
+    ) as decode:
+        extract_strings_from_user_input(
+            {"id": "1", "token": "a.b", "tags": ["x", "c.d"]}
+        )
+    assert [call.args[0] for call in decode.call_args_list] == ["a.b", "c.d"]
 
 
 # Mocking the dependencies
