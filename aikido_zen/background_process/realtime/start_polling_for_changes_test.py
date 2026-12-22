@@ -23,6 +23,12 @@ def event_scheduler():
     return EventScheduler()
 
 
+def make_connection_manager(**attributes):
+    connection_manager = MagicMock(**attributes)
+    connection_manager.sidequest.refresh = threading.Event()
+    return connection_manager
+
+
 def test_no_token(event_scheduler, caplog):
     start_polling_for_changes(
         connection_manager=MagicMock(token=None, serverless=None),
@@ -63,7 +69,7 @@ def test_check_for_config_updates(event_scheduler):
     ):
         config_updates = []
 
-        connection_manager = MagicMock(
+        connection_manager = make_connection_manager(
             update_service_config=lambda config: config_updates.append(config),
             token=Token("123"),
             conf=MagicMock(last_updated_at=config_updated_at),
@@ -104,7 +110,7 @@ def test_api_error_handling(event_scheduler, caplog):
     ):
         config_updates = []
 
-        connection_manager = MagicMock(
+        connection_manager = make_connection_manager(
             update_service_config=lambda config: config_updates.append(config),
             token=Token("123"),
             conf=MagicMock(last_updated_at=0),
@@ -128,7 +134,7 @@ def test_api_error_handling(event_scheduler, caplog):
 
 def test_sidequest_poll_does_not_wait_for_the_regular_config_fetch(event_scheduler):
     release = threading.Event()
-    connection_manager = MagicMock(
+    connection_manager = make_connection_manager(
         token=Token("123"), conf=MagicMock(last_updated_at=0), serverless=None
     )
 
@@ -152,12 +158,33 @@ def test_sidequest_poll_does_not_wait_for_the_regular_config_fetch(event_schedul
 
 def test_sidequest_poll_repeats_every_minute():
     connection_manager = MagicMock()
-    with patch(
-        "aikido_zen.background_process.realtime.start_polling_for_changes.time"
-    ) as mocked_time:
-        mocked_time.sleep.side_effect = [None, StopIteration]
-        with pytest.raises(StopIteration):
-            poll_for_sidequest(connection_manager)
+    connection_manager.sidequest.refresh.wait.side_effect = [False, StopIteration]
+    with pytest.raises(StopIteration):
+        poll_for_sidequest(connection_manager)
 
     assert connection_manager.update_sidequest.call_count == 2
-    mocked_time.sleep.assert_called_with(60)
+    connection_manager.sidequest.refresh.wait.assert_called_with(60)
+
+
+def test_sidequest_poll_fetches_once_more_per_refresh_request():
+    connection_manager = make_connection_manager()
+    refresh = connection_manager.sidequest.refresh
+    fetches = []
+    fetched = threading.Semaphore(0)
+
+    def update_sidequest():
+        fetches.append(1)
+        if len(fetches) == 1:
+            refresh.set()
+        fetched.release()
+
+    connection_manager.update_sidequest.side_effect = update_sidequest
+    threading.Thread(
+        target=poll_for_sidequest, args=(connection_manager,), daemon=True
+    ).start()
+
+    assert fetched.acquire(timeout=2)
+    assert fetched.acquire(timeout=2)
+    refresh.set()
+    assert fetched.acquire(timeout=2)
+    assert not fetched.acquire(timeout=0.2)

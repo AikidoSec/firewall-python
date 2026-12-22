@@ -251,7 +251,8 @@ def test_refreshes_sidequest_on_config_updated_at_most_every_9_seconds(
     ):
         on_event = get_on_event(connection_manager)
         on_event(make_event(data={"configUpdatedAt": 100}))
-        connection_manager.update_sidequest.assert_not_called()
+        connection_manager.sidequest.refresh.set.assert_not_called()
 
         on_event(make_event(data={"configUpdatedAt": 100}))
-        connection_manager.update_sidequest.assert_called_once_with()
+        connection_manager.sidequest.refresh.set.assert_called_once_with()
+    connection_manager.update_sidequest.assert_not_called()
