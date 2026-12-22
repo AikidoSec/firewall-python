@@ -284,10 +284,11 @@ def test_invalid_decoys_are_ignored(data):
     assert parse_decoy(data) is None
 
 
-def test_decoy_without_headers_or_body():
-    assert parse_decoy({"kind": "decoy", "status": 204, "headers": None}) == (
-        204,
-        [("Cache-Control", "no-store"), ("Content-Length", "0")],
+@pytest.mark.parametrize("status", [204, 304])
+def test_decoy_without_headers_or_body(status):
+    assert parse_decoy({"kind": "decoy", "status": status, "headers": None}) == (
+        status,
+        [("Cache-Control", "no-store")],
         b"",
     )
 
