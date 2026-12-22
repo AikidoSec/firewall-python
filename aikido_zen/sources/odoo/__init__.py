@@ -1,12 +1,16 @@
 import contextvars
+from functools import partial
 from weakref import ref
 
 from aikido_zen.context import Context, current_context
+from aikido_zen.context.wsgi.get_raw_path import get_raw_path
+from aikido_zen.context.wsgi.read_form_body import read_form_body
 from aikido_zen.helpers.get_argument import get_argument
 from aikido_zen.helpers.logging import logger
 from aikido_zen.sinks import after, before, on_import, patch_function
 import aikido_zen.sources.functions.request_handler as funcs
 from aikido_zen.sources.functions.request_handler import pre_response as should_block
+from aikido_zen.sources.functions.sidequest import try_sidequest
 from aikido_zen.sources.functions.response_with_context import (
     keep_context_for_body,
     record_file,
@@ -43,10 +47,19 @@ def _handle_request(func, args, kwargs):
         context = Context(req=environ, source="odoo")
         environ["aikido_zen.odoo_context"] = ref(context)
         context.set_as_current_context()
+        blocked = should_block()
+        if context.sidequest_settings:
+            read_body = partial(read_form_body, environ)
+            decoy = try_sidequest(context, get_raw_path(environ), read_body)
+            if decoy is not None:
+                from werkzeug.wrappers import Response
+
+                # Return before the request is counted, because decoys aren't app requests.
+                response = Response(decoy.body, decoy.status, decoy.headers)
+                return response(environ, start_response)
         # Odoo keeps a handled exception (exc.error_response), and its traceback holds this frame.
         del context
         funcs.request_handler(stage="init")
-        blocked = should_block()
     except Exception as e:
         logger.debug("Exception occurred in init stage (Odoo): %s", e)
         # Otherwise Odoo would run with the previous request's input as the context.
