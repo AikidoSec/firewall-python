@@ -2,6 +2,9 @@ import pytest
 from unittest.mock import patch
 import aikido_zen.sinks.os_system
 import aikido_zen.sinks.subprocess
+import aikido_zen.test_utils as test_utils
+from aikido_zen.context import current_context
+from aikido_zen.errors import AikidoShellInjection
 
 kind = "shell_injection"
 op = "os.system"
@@ -87,3 +90,15 @@ def test_osdotpopen_commands():
         mock_run_vulnerability_scan.assert_any_call(
             kind=kind, op="subprocess.Popen", args=args
         )
+
+
+def test_bytes_command_is_blocked(monkeypatch):
+    import os
+
+    monkeypatch.setenv("AIKIDO_BLOCK", "1")
+    test_utils.generate_and_set_context("; echo pwned")
+    try:
+        with pytest.raises(AikidoShellInjection):
+            os.system(b"echo a ; echo pwned")
+    finally:
+        current_context.set(None)

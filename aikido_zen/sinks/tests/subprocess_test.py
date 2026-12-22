@@ -1,6 +1,9 @@
 import pytest
 from unittest.mock import patch
 import aikido_zen.sinks.subprocess
+import aikido_zen.test_utils as test_utils
+from aikido_zen.context import current_context
+from aikido_zen.errors import AikidoShellInjection
 
 kind = "shell_injection"
 
@@ -257,3 +260,56 @@ def test_subprocess_invalid_input():
 
 def is_shell_injection(args):
     return args[1]["kind"] == "shell_injection"
+
+
+@pytest.fixture
+def payload_in_request(monkeypatch):
+    monkeypatch.setenv("AIKIDO_BLOCK", "1")
+    test_utils.generate_and_set_context("; echo pwned")
+    yield
+    current_context.set(None)
+
+
+@pytest.mark.parametrize(
+    "command, shell",
+    [
+        (b"echo a ; echo pwned", True),
+        ([b"echo a ; echo pwned"], True),
+        (["sh", "-c", "echo a ; echo pwned"], False),
+        (["/bin/bash", "-c", "echo a ; echo pwned"], False),
+        ([b"sh", b"-c", b"echo a ; echo pwned"], False),
+        (["bash", "-ec", "echo a ; echo pwned"], False),
+        (["bash", "-o", "pipefail", "-c", "echo a ; echo pwned"], False),
+        (["/opt/homebrew/bin/bash", "-c", "echo a ; echo pwned"], False),
+    ],
+    ids=[
+        "bytes",
+        "list_with_bytes",
+        "sh_by_name",
+        "bash_by_path",
+        "bytes_sh_by_name",
+        "bash_with_options",
+        "option_before_c",
+        "shell_in_other_folder",
+    ],
+)
+def test_shell_injection_is_blocked(payload_in_request, command, shell):
+    import subprocess
+
+    with pytest.raises(AikidoShellInjection):
+        subprocess.run(command, shell=shell)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["echo", "a ; echo pwned"],
+        ["sh", "/dev/null", "a ; echo pwned"],
+        ["sh", "-c", 'echo "$1"', "sh", "a ; echo pwned"],
+    ],
+    ids=["no_shell", "script_argument", "shell_parameter"],
+)
+def test_input_passed_as_an_argument_is_not_blocked(payload_in_request, command):
+    import subprocess
+
+    assert subprocess.run(command, capture_output=True).returncode == 0
