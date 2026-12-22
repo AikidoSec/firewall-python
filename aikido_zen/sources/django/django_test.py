@@ -1,7 +1,10 @@
 import asyncio
+import base64
 import gc
+import io
 import json
 import logging
+from urllib.parse import urlencode
 from weakref import ref
 from wsgiref.util import FileWrapper, setup_testing_defaults
 
@@ -31,6 +34,7 @@ from aikido_zen import set_rate_limit_group, set_user
 from aikido_zen.background_process.ipc import IPCClient
 from aikido_zen.storage.attack_wave_detector_store import attack_wave_detector_store
 from aikido_zen.thread.thread_cache import get_cache
+from aikido_zen.test_utils import fake_sidequest
 
 if not settings.configured:
     settings.configure(ALLOWED_HOSTS=["testserver"], SECRET_KEY="test")
@@ -171,6 +175,10 @@ async def nested_async_view(request):
     return JsonResponse({"after_inner_request": current_route()})
 
 
+def create_view(request):
+    return JsonResponse({"app": request.POST.dict(), "zen": get_current_context().body})
+
+
 urlpatterns = [
     path("free", ok),
     path("raises", raises_view),
@@ -182,6 +190,7 @@ urlpatterns = [
     path("async-closable-stream", async_closable_stream_view),
     path("free-async", ok_async),
     path("nested-async", nested_async_view),
+    path("create", create_view),
 ]
 
 
@@ -499,3 +508,110 @@ def test_a_response_from_a_middleware_is_counted_with_its_ip_match(asgi):
     record = get_cache().stats.get_record()
     assert record["requests"]["total"] == 1
     assert record["ipAddresses"]["breakdown"] == {"tor": 1}
+
+
+@pytest.fixture
+def sidequest(monkeypatch):
+    return fake_sidequest(monkeypatch, ["1.1.1.1", "127.0.0.1"])
+
+
+async def send_over_asgi(method, path, body, headers):
+    scope = scope_for(path)
+    scope["method"] = method
+    scope["raw_path"] = path.encode()
+    scope["headers"] = [(name.encode(), value.encode()) for name, value in headers]
+    client = ApplicationCommunicator(ASGIHandler(), scope)
+    await client.send_input({"type": "http.request", "body": body})
+    start = await client.receive_output(5)
+    content = b""
+    while True:
+        message = await client.receive_output(5)
+        content += message.get("body", b"")
+        if not message.get("more_body"):
+            break
+    await client.wait()
+    response_headers = {k.decode().lower(): v.decode() for k, v in start["headers"]}
+    return start["status"], response_headers, content
+
+
+def send(asgi, method="GET", path="/free", body=b"", content_type=None):
+    headers = []
+    if content_type:
+        headers = [("content-type", content_type), ("content-length", str(len(body)))]
+    if asgi:
+        return asyncio.run(send_over_asgi(method, path, body, headers))
+    response = Client().generic(
+        method, path, body, content_type or "application/octet-stream", RAW_URI=path
+    )
+    headers = {name.lower(): value for name, value in response.items()}
+    return response.status_code, headers, response.content
+
+
+DECOY = {
+    "kind": "decoy",
+    "status": 200,
+    "headers": {"Content-Type": "application/zip"},
+    "bodyBase64": base64.b64encode(b"PK fake").decode(),
+}
+SIDEQUEST_FORM = {"kind": "form", "continuationId": "c1", "bodyFields": ["answer"]}
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_sidequest_decoy_is_served_before_the_middleware(asgi, sidequest):
+    lookups, answers = sidequest
+    answers.append(DECOY)
+    with override_settings(MIDDLEWARE=[f"{__name__}.answer_every_request_itself"]):
+        status, headers, body = send(asgi, path="/backups%2Ezip")
+    assert (status, body) == (200, b"PK fake")
+    assert headers["content-type"] == "application/zip"
+    assert headers["cache-control"] == "no-store"
+    assert headers["content-length"] == "7"
+    assert lookups[0]["path"] == "/backups%2Ezip"
+    assert get_cache().stats.total_hits == 0
+    assert not get_cache().routes.routes
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_sidequest_miss_runs_the_app(asgi, sidequest):
+    lookups, answers = sidequest
+    answers.append(None)
+    assert send(asgi)[2] == b"ok"
+    assert len(lookups) == 1
+    assert get_cache().stats.total_hits == 1
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_blocked_request_is_counted_and_gets_no_decoy(asgi, sidequest):
+    lookups, _ = sidequest
+    block_ips("1.1.1.1", "127.0.0.1")
+    assert send(asgi)[0] == 403
+    assert get_cache().stats.total_hits == 1
+    assert lookups == []
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+def test_sidequest_form_miss_leaves_the_whole_body_for_the_app_and_zen(asgi, sidequest):
+    lookups, answers = sidequest
+    answers.extend([SIDEQUEST_FORM, None])
+    fields = {"answer": "AB12", "dog_name": "Bobby' OR 1=1 --"}
+    body = urlencode(fields).encode()
+    form = "application/x-www-form-urlencoded"
+    status, _, content = send(asgi, "POST", "/create", body, form)
+    assert status == 200
+    seen = json.loads(content)
+    assert seen["app"] == fields
+    assert seen["zen"] == {name: [value] for name, value in fields.items()}
+    assert len(lookups) == 2
+
+
+def test_sidequest_form_body_shorter_than_its_length_is_left_for_the_app(sidequest):
+    lookups, answers = sidequest
+    answers.extend([SIDEQUEST_FORM, None])
+    body = b"answer=AB12"
+    form = "application/x-www-form-urlencoded"
+    extra = {"CONTENT_LENGTH": "100", "wsgi.input": io.BytesIO(body)}
+    response = Client().generic(
+        "POST", "/create", body, form, RAW_URI="/create", **extra
+    )
+    assert json.loads(response.content)["app"] == {"answer": "AB12"}
+    assert len(lookups) == 1

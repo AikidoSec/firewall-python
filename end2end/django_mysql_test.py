@@ -2,6 +2,7 @@ import time
 import pytest
 import requests
 from .server.check_events_from_mock import fetch_events_from_mock, validate_started_event, filter_on_event_type, wait_for_heartbeats
+from .server.check_sidequest import check_decoy_is_served, check_form_submit_serves_the_next_decoy, check_form_miss_still_blocks_sql_injection
 
 # e2e tests for django_mysql sample app
 base_url_fw = "http://localhost:8080/app"
@@ -170,3 +171,17 @@ def test_a_blocked_ip_is_blocked_on_a_path_that_matches_no_route():
     res = requests.get(f"{base_url_fw}/no-route-here", headers={"X-Forwarded-For": "1.2.3.4"})
     assert res.status_code == 403
     assert res.text == "Your IP address is blocked due to geo restrictions (Your IP: 1.2.3.4)"
+
+
+def test_sidequest_serves_a_decoy_to_a_sidequest_ip():
+    check_decoy_is_served("http://localhost:8080")
+
+
+def test_sidequest_form_submit_serves_the_next_decoy():
+    check_form_submit_serves_the_next_decoy(base_url_fw + "/create")
+
+
+def test_sidequest_form_miss_still_blocks_sql_injection_in_the_body():
+    attack = check_form_miss_still_blocks_sql_injection(base_url_fw + "/create", 'Sidequest bobby", 1); -- ')
+    assert attack["pathToPayload"] == ".dog_name.[0]"
+    assert attack["payload"] == '"Sidequest bobby\\", 1); -- "'
