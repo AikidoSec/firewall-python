@@ -89,7 +89,7 @@ def test_serves_a_decoy_with_its_headers_and_no_store(monkeypatch):
     post = answer(DECOY)
     monkeypatch.setattr(sidequest.requests, "post", post)
 
-    decoy = try_sidequest(make_context(), "/backups.zip")
+    decoy = try_sidequest(make_context(), "/backups.zip", None)
 
     assert decoy.status == 200
     assert decoy.headers == [
@@ -109,7 +109,7 @@ def test_serves_a_decoy_with_its_headers_and_no_store(monkeypatch):
 def test_no_decoy_request_without_a_path(monkeypatch):
     post = answer(DECOY)
     monkeypatch.setattr(sidequest.requests, "post", post)
-    assert try_sidequest(make_context(), None) is None
+    assert try_sidequest(make_context(), None, None) is None
     post.assert_not_called()
 
 
@@ -117,7 +117,9 @@ def test_no_decoy_request_without_a_path(monkeypatch):
 def test_aikido_chooses_the_methods_that_get_decoys(monkeypatch, method):
     post = answer(DECOY)
     monkeypatch.setattr(sidequest.requests, "post", post)
-    assert try_sidequest(make_context(method=method), "/backups.zip").status == 200
+    assert (
+        try_sidequest(make_context(method=method), "/backups.zip", None).status == 200
+    )
     assert post.call_args.kwargs["json"]["method"] == method
 
 
@@ -125,14 +127,14 @@ def test_no_decoy_request_when_protection_is_forced_off(monkeypatch):
     post = answer(DECOY)
     monkeypatch.setattr(sidequest.requests, "post", post)
     monkeypatch.setattr(sidequest, "is_protection_forced_off_cached", lambda c: True)
-    assert try_sidequest(make_context(), "/backups.zip") is None
+    assert try_sidequest(make_context(), "/backups.zip", None) is None
     post.assert_not_called()
 
 
 @pytest.mark.parametrize("data, status_code", [(None, 204), ({"kind": "form"}, 200)])
 def test_miss_runs_the_app(monkeypatch, data, status_code):
     monkeypatch.setattr(sidequest.requests, "post", answer(data, status_code))
-    assert try_sidequest(make_context(), "/backups.zip") is None
+    assert try_sidequest(make_context(), "/backups.zip", None) is None
 
 
 def test_late_answer_runs_the_app_and_frees_its_slot_when_it_ends(monkeypatch):
@@ -146,7 +148,7 @@ def test_late_answer_runs_the_app_and_frees_its_slot_when_it_ends(monkeypatch):
     context = make_context(settings={**SETTINGS, "responseTimeoutMs": 50})
     try:
         started = time.monotonic()
-        assert try_sidequest(context, "/backups.zip") is None
+        assert try_sidequest(context, "/backups.zip", None) is None
         assert time.monotonic() - started < 1
         assert inflight_requests.count == 1
     finally:
@@ -164,7 +166,7 @@ def test_answer_after_the_deadline_runs_the_app(monkeypatch):
     monkeypatch.setattr(sidequest, "time", SimpleNamespace(monotonic=lambda: now[0]))
     monkeypatch.setattr(sidequest.requests, "post", late_post)
     context = make_context(settings={**SETTINGS, "responseTimeoutMs": 50})
-    assert try_sidequest(context, "/backups.zip") is None
+    assert try_sidequest(context, "/backups.zip", None) is None
     assert wait_for_no_inflight_requests() == 0
 
 
@@ -172,7 +174,7 @@ def test_no_decoy_request_at_the_in_flight_limit(monkeypatch):
     post = answer(DECOY)
     monkeypatch.setattr(sidequest.requests, "post", post)
     monkeypatch.setattr(inflight_requests, "count", SETTINGS["maxInflightRequests"])
-    assert try_sidequest(make_context(), "/backups.zip") is None
+    assert try_sidequest(make_context(), "/backups.zip", None) is None
     post.assert_not_called()
 
 
@@ -183,7 +185,7 @@ def test_decoy_request_thread_that_cannot_start_frees_its_slot(monkeypatch):
         "start",
         MagicMock(side_effect=RuntimeError("can't start new thread")),
     )
-    assert try_sidequest(make_context(), "/backups.zip") is None
+    assert try_sidequest(make_context(), "/backups.zip", None) is None
     assert inflight_requests.count == 0
 
 
@@ -199,13 +201,15 @@ def test_worker_forked_during_a_decoy_request_can_request_decoys(monkeypatch):
     settings = {**SETTINGS, "maxInflightRequests": 1}
     context = make_context(settings={**settings, "responseTimeoutMs": 50})
     try:
-        assert try_sidequest(context, "/backups.zip") is None
+        assert try_sidequest(context, "/backups.zip", None) is None
         with inflight_requests.lock:
             pid = os.fork()
             if pid == 0:
                 signal.alarm(2)
                 sidequest.requests.post = answer(DECOY)
-                decoy = try_sidequest(make_context(settings=settings), "/backups.zip")
+                decoy = try_sidequest(
+                    make_context(settings=settings), "/backups.zip", None
+                )
                 os._exit(0 if decoy else 1)  # pylint: disable=protected-access
         assert os.waitpid(pid, 0)[1] == 0
     finally:
@@ -229,9 +233,9 @@ def test_outbound_blocking_stops_the_decoy_request_and_the_app_runs(monkeypatch)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setenv("AIKIDO_ENDPOINT", f"http://127.0.0.1:{server.server_port}/")
     try:
-        assert try_sidequest(make_context(), "/backups.zip").body == b"PK fake"
+        assert try_sidequest(make_context(), "/backups.zip", None).body == b"PK fake"
         get_cache().config.set_block_new_outgoing_requests(True)
-        assert try_sidequest(make_context(), "/backups.zip") is None
+        assert try_sidequest(make_context(), "/backups.zip", None) is None
     finally:
         server.shutdown()
     assert wait_for_no_inflight_requests() == 0

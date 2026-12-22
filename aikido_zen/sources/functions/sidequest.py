@@ -1,6 +1,7 @@
 """Exports try_sidequest, which asks Aikido for a decoy for a Sidequest IP"""
 
 import base64
+import concurrent.futures
 import json
 import os
 import re
@@ -54,7 +55,7 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=inflight_requests.reset)
 
 
-def try_sidequest(context, raw_path, read_body=None):
+def try_sidequest(context, raw_path, read_body):
     """
     Returns a decoy for a request from a Sidequest IP, or None to run the app as usual.
     `context` has `sidequest_settings`, and `raw_path` is the path as the client sent it,
@@ -90,14 +91,14 @@ def fetch_decoy(decoy_request, read_body, settings):
     if not inflight_requests.start(settings["maxInflightRequests"]):
         return None
 
-    attempt = Attempt(token, time.monotonic() + settings["responseTimeoutMs"] / 1000)
+    deadline = time.monotonic() + settings["responseTimeoutMs"] / 1000
+    call = start_call(token, deadline, "response", decoy_request)
     try:
-        answer = attempt.call("response", decoy_request)
+        answer = wait_for_answer(call, deadline)
         form = parse_form(answer)
-        if not form or not read_body:
+        if not form:
             return answer
-        # Reading waits until the client sends the body it announced, which an app route that
-        # never reads its body doesn't do. Aikido only answers with a form on its own routes.
+        # Aikido only answers with a form on its own routes, so no app route waits on this read.
         form_body = read_body(settings["maxBodySizeBytes"])
         if not form_body:
             return None
@@ -109,64 +110,51 @@ def fetch_decoy(decoy_request, read_body, settings):
             "continuationId": form["continuationId"],
             "bodyFields": fields,
         }
-        return attempt.call("submit", submission)
+        call = start_call(token, deadline, "submit", submission)
+        return wait_for_answer(call, deadline)
     finally:
-        attempt.end()
+        # Only the last call can still run. It holds the slot until it ends, even past the deadline.
+        call.add_done_callback(lambda _: inflight_requests.finish())
 
 
-class Attempt:
-    """
-    A decoy lookup and its form submit, which share one deadline and one in-flight slot. The
-    slot is freed when the request and every call it started have ended, so that a call that
-    runs past the deadline still counts against the limit.
-    """
+def start_call(token, deadline, route, payload):
+    """Posts to Aikido in a thread and returns a Future that resolves to its answer or None"""
+    call = concurrent.futures.Future()
+    timeout = deadline - time.monotonic()
+    if timeout <= 0:
+        call.set_result(None)
+        return call
 
-    def __init__(self, token, deadline):
-        self.token = token
-        self.deadline = deadline
-        self.users = 1
-        self.lock = threading.Lock()
-
-    def call(self, route, payload):
-        """Returns Aikido's answer when it arrives before the deadline, or None"""
-        timeout = self.deadline - time.monotonic()
-        if timeout <= 0:
-            return None
-        result = {}
-
-        def run():
-            try:
-                res = requests.post(
-                    get_api_url() + "api/runtime/sidequest/" + route,
-                    json=payload,
-                    headers={"Authorization": str(self.token)},
-                    timeout=timeout,
-                )
-                if res.status_code == 200:
-                    result["data"] = res.json()
-            except Exception as e:
-                logger.debug("Failed to fetch Sidequest decoy: %s", type(e).__name__)
-            finally:
-                self.end()
-
-        with self.lock:
-            self.users += 1
-        # A thread gives one deadline for the whole call, DNS included, which a socket timeout doesn't.
-        thread = threading.Thread(target=run, daemon=True)
+    def run():
+        data = None
         try:
-            thread.start()
-        except RuntimeError:
-            self.end()
-            return None
-        thread.join(self.deadline - time.monotonic())
-        return result.get("data") if time.monotonic() <= self.deadline else None
+            res = requests.post(
+                get_api_url() + "api/runtime/sidequest/" + route,
+                json=payload,
+                headers={"Authorization": str(token)},
+                timeout=timeout,
+            )
+            if res.status_code == 200:
+                data = res.json()
+        except Exception as e:
+            logger.debug("Failed to fetch Sidequest decoy: %s", type(e).__name__)
+        finally:
+            call.set_result(data)
 
-    def end(self):
-        with self.lock:
-            self.users -= 1
-            if self.users:
-                return
-        inflight_requests.finish()
+    # A thread gives one deadline for the whole call, DNS included, which a socket timeout doesn't.
+    try:
+        threading.Thread(target=run, daemon=True).start()
+    except RuntimeError:
+        call.set_result(None)
+    return call
+
+
+def wait_for_answer(call, deadline):
+    try:
+        data = call.result(deadline - time.monotonic())
+    except concurrent.futures.TimeoutError:
+        return None
+    return data if time.monotonic() <= deadline else None
 
 
 def parse_form(data):
@@ -187,29 +175,24 @@ def parse_form(data):
 def extract_form_fields(form_body, allowed_fields):
     """Returns the allowed fields of a URL-encoded or JSON body, or None when it can't be used"""
     media_type, body = form_body
-    if media_type == "application/json":
-        return extract_json_fields(body, allowed_fields)
     try:
-        pairs = parse_qsl(body.decode("utf-8"), keep_blank_values=True, errors="strict")
-    except UnicodeDecodeError:
-        return None
-    fields = dict(pairs)
-    # The app could read another value of a repeated field than the one that would be sent.
-    if len(fields) != len(pairs):
-        return None
-    return {name: fields[name] for name in allowed_fields if name in fields}
-
-
-def extract_json_fields(body, allowed_fields):
-    try:
-        # Python accepts NaN and Infinity, which aren't JSON, so such a body falls through.
-        data = json.loads(body, parse_constant=reject_constant)
+        if media_type == "application/json":
+            # Python accepts NaN and Infinity, which aren't JSON, so such a body falls through.
+            fields = json.loads(body, parse_constant=reject_constant)
+        else:
+            pairs = parse_qsl(
+                body.decode("utf-8"), keep_blank_values=True, errors="strict"
+            )
+            fields = dict(pairs)
+            # The app could read another value of a repeated field than the one that would be sent.
+            if len(fields) != len(pairs):
+                return None
     except (ValueError, RecursionError):
         return None
-    if not isinstance(data, dict):
+    if not isinstance(fields, dict):
         return None
     return {
-        name: data[name] for name in allowed_fields if is_form_value(data.get(name))
+        name: fields[name] for name in allowed_fields if is_form_value(fields.get(name))
     }
 
 
@@ -218,8 +201,7 @@ def reject_constant(name):
 
 
 def is_form_value(value):
-    # Integers outside this range don't keep their exact value as an IEEE 754 double. Every
-    # float outside it is an integer or infinite, so one comparison covers floats too.
+    # Every float beyond this range is an integer or infinite, so one comparison covers floats too.
     return isinstance(value, (str, bool)) or (
         isinstance(value, (int, float)) and abs(value) <= MAX_SAFE_INTEGER
     )
