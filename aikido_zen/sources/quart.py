@@ -1,9 +1,7 @@
 from aikido_zen.context import Context, get_current_context
-from aikido_zen.context.asgi.get_raw_path import get_raw_path
-from aikido_zen.context.asgi.read_form_body import FormBody
 from aikido_zen.middleware.asgi import send_status_code_and_text
 from .functions.request_handler import request_handler
-from .functions.sidequest import send_decoy, try_sidequest_async
+from .functions.sidequest import send_decoy, try_sidequest_asgi
 from ..helpers.get_argument import get_argument
 from ..helpers.keep_all_values import keep_all_values
 from ..helpers.logging import logger
@@ -67,12 +65,10 @@ async def _with_request_context(app, scope, receive, send, context):
     context.set_as_current_context()
     pre_response = request_handler(stage="pre_response")
     if context.sidequest_settings:
-        form_body = FormBody(scope, receive)
-        decoy = await try_sidequest_async(context, get_raw_path(scope), form_body.read)
+        decoy, receive = await try_sidequest_asgi(context, scope, receive)
         if decoy is not None:
             # Return before the request is counted, because decoys aren't app requests.
             return await send_decoy(send, decoy)
-        receive = form_body.receive
     request_handler(stage="init")
     if pre_response:
         return await send_status_code_and_text(send, pre_response)
