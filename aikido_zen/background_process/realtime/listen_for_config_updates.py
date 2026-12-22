@@ -66,7 +66,7 @@ def listen_for_config_updates(connection_manager, event_scheduler):
             except ValueError:
                 logger.debug("SSE sidequest-ips-changed event has invalid payload")
                 return
-            # Applied right away, because the scheduler only wakes up for its next due event.
+            # Applied here, because a firewall list fetch can hold up the reporting thread.
             connection_manager.sidequest.apply_ip_changes(change)
             return
         if event.event != "config-updated":
