@@ -331,7 +331,9 @@ def parse_decoy(data):
         if name.lower() not in DROPPED_HEADERS and not is_hop_by_hop(name)
     ]
     headers.append(("Cache-Control", "no-store"))
-    headers.append(("Content-Length", str(len(body))))
+    # RFC 9110 forbids Content-Length on a 204, and on a 304 it must match the 200 response.
+    if status not in (204, 304):
+        headers.append(("Content-Length", str(len(body))))
     return Decoy(status, headers, body)
 
 
