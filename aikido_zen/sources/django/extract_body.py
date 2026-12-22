@@ -1,4 +1,5 @@
 import json
+from aikido_zen.context.wsgi.read_form_body import parse_form_headers
 from aikido_zen.helpers.logging import logger
 
 
@@ -50,3 +51,16 @@ def _try_extract_json_from_raw_body(request):
             return body
     except Exception:
         pass
+
+
+def read_form_body(request, max_bytes):
+    form = parse_form_headers(request.META, max_bytes)
+    if form is None:
+        return None
+    media_type, length = form
+    body = request.body
+    return (media_type, body) if len(body) == length else None
+
+
+async def read_form_body_async(request, max_bytes):
+    return read_form_body(request, max_bytes)
