@@ -7,6 +7,7 @@ from .server.check_events_from_mock import (
     wait_for_heartbeats,
     filter_on_event_type,
 )
+from .server.check_sidequest import check_decoy_is_served, check_form_submit_serves_the_next_decoy, check_form_miss_still_blocks_sql_injection
 
 post_url_fw = "http://localhost:8116/create"
 post_url_nofw = "http://localhost:8117/create"
@@ -105,3 +106,17 @@ def check_reported_routes(heartbeat_events):
     assert create_route["hits"] == 1
 
     assert ("GET", "/sync_route") in route_map
+
+
+def test_sidequest_serves_a_decoy_to_a_sidequest_ip():
+    check_decoy_is_served("http://localhost:8116")
+
+
+def test_sidequest_form_submit_serves_the_next_decoy():
+    check_form_submit_serves_the_next_decoy(post_url_fw)
+
+
+def test_sidequest_form_miss_still_blocks_sql_injection_in_the_body():
+    attack = check_form_miss_still_blocks_sql_injection(post_url_fw, "Sidequest bobby', TRUE); -- ")
+    assert attack["pathToPayload"] == ".dog_name"
+    assert attack["payload"] == "\"Sidequest bobby', TRUE); -- \""

@@ -2,6 +2,7 @@ import time
 import pytest
 import requests
 from .server.check_events_from_mock import fetch_events_from_mock, validate_started_event, filter_on_event_type
+from .server.check_sidequest import check_decoy_is_served, check_form_submit_serves_the_next_decoy, check_form_miss_still_blocks_sql_injection
 
 # e2e tests for flask_postgres sample app
 post_url_fw = "http://localhost:8096/create"
@@ -56,3 +57,16 @@ def test_dangerous_response_without_firewall():
     res = requests.post(post_url_nofw, data={'dog_name': dog_name})
     assert res.status_code == 201
 
+
+def test_sidequest_serves_a_decoy_to_a_sidequest_ip():
+    check_decoy_is_served("http://localhost:8096")
+
+
+def test_sidequest_form_submit_serves_the_next_decoy():
+    check_form_submit_serves_the_next_decoy(post_url_fw)
+
+
+def test_sidequest_form_miss_still_blocks_sql_injection_in_the_body():
+    attack = check_form_miss_still_blocks_sql_injection(post_url_fw, "Sidequest bobby', TRUE); -- ")
+    assert attack["pathToPayload"] == ".dog_name"
+    assert attack["payload"] == "\"Sidequest bobby', TRUE); -- \""
