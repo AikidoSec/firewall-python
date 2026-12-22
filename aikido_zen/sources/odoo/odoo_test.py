@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import io
 import json
@@ -13,12 +14,14 @@ import pytest
 import werkzeug.exceptions
 import werkzeug.wrappers
 import wrapt
-from werkzeug.test import EnvironBuilder
+from werkzeug.test import Client, EnvironBuilder
 
 import aikido_zen.sources.odoo as odoo_source
 from aikido_zen.background_process.ipc import IPCClient
 from aikido_zen.context import Context, current_context, get_current_context
 from aikido_zen.sources.odoo.extract_request import save_route_args
+from aikido_zen.test_utils import fake_sidequest
+from aikido_zen.thread.thread_cache import get_cache
 from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
     context_contains_sql_injection,
 )
@@ -646,3 +649,80 @@ def test_jsonrpc_body_is_kept_when_dispatch_rpc_runs(context):
     )
 
     assert get_current_context().body == body
+
+
+@pytest.fixture
+def sidequest(monkeypatch):
+    get_cache().reset()
+    yield fake_sidequest(monkeypatch, ["198.51.100.23"])
+    get_cache().reset()
+
+
+def _sidequest_client(odoo_call):
+    module = _odoo_http()
+    module.Application.__call__ = odoo_call
+    odoo_source.patch_odoo_http(module)
+    return Client(module.Application())
+
+
+def test_sidequest_decoy_is_served_before_the_request_is_counted(sidequest):
+    lookups, answers = sidequest
+    answers.append(
+        {
+            "kind": "decoy",
+            "status": 200,
+            "headers": {"Content-Type": "application/zip"},
+            "bodyBase64": base64.b64encode(b"PK fake").decode(),
+        }
+    )
+
+    def odoo_call(self, environ, start_response):
+        pytest.fail("Odoo ran for a decoy")
+
+    response = _sidequest_client(odoo_call).get(
+        "/backups%2Ezip", environ_overrides={"REMOTE_ADDR": "198.51.100.23"}
+    )
+
+    assert response.data == b"PK fake"
+    assert response.headers["Content-Type"] == "application/zip"
+    assert lookups[0]["path"] == "/backups%2Ezip"
+    assert get_cache().stats.total_hits == 0
+
+
+def test_blocked_request_is_counted_and_gets_no_decoy(sidequest):
+    lookups, _ = sidequest
+    get_cache().apply_firewall_lists(
+        {"blockedIPAddresses": [{"description": "test", "ips": ["198.51.100.23"]}]}
+    )
+
+    def odoo_call(self, environ, start_response):
+        pytest.fail("Odoo ran for a blocked request")
+
+    response = _sidequest_client(odoo_call).get(
+        "/", environ_overrides={"REMOTE_ADDR": "198.51.100.23"}
+    )
+
+    assert response.status_code == 403
+    assert get_cache().stats.total_hits == 1
+    assert lookups == []
+
+
+def test_sidequest_form_miss_leaves_the_whole_body_for_odoo(sidequest):
+    lookups, answers = sidequest
+    answers.extend(
+        [{"kind": "form", "continuationId": "c1", "bodyFields": ["answer"]}, None]
+    )
+    fields = {"answer": "AB12", "dog_name": "Bobby"}
+
+    def odoo_call(self, environ, start_response):
+        form = werkzeug.wrappers.Request(environ).form.to_dict()
+        start_response("200 OK", [])
+        return [json.dumps(form).encode()]
+
+    response = _sidequest_client(odoo_call).post(
+        "/create", data=fields, environ_overrides={"REMOTE_ADDR": "198.51.100.23"}
+    )
+
+    assert json.loads(response.data) == fields
+    assert len(lookups) == 2
+    assert get_cache().stats.total_hits == 1

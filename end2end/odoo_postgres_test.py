@@ -13,6 +13,14 @@ from .server.check_events_from_mock import (
     filter_on_event_type,
     validate_started_event,
 )
+from .server.check_sidequest import (
+    FORM,
+    SIDEQUEST_IP,
+    check_decoy_is_served,
+    check_form_submit_serves_the_next_decoy,
+    get_lookups,
+    set_decoys,
+)
 
 # e2e tests for the odoo-postgres sample app (real Odoo in Docker)
 base_url_fw = "http://localhost:8120"
@@ -277,3 +285,24 @@ def test_attacks_detected():
         if attack["kind"] == "sql_injection" and attack["pathToPayload"] == "."
     ]
     assert text_body and text_body[0]["payload"] == json.dumps(dog_name)
+
+
+def test_sidequest_serves_a_decoy_to_a_sidequest_ip():
+    check_decoy_is_served(base_url_fw)
+
+
+def test_sidequest_form_submit_serves_the_next_decoy():
+    check_form_submit_serves_the_next_decoy(base_url_fw + "/zen/shell/form")
+
+
+def test_sidequest_form_miss_still_blocks_shell_injection_in_the_body():
+    set_decoys({"/zen/shell/form": FORM})
+    name = "sidequest-" + uuid.uuid4().hex
+    res = requests.post(
+        base_url_fw + "/zen/shell/form",
+        data={"answer": "AB12", "command": "true && touch /tmp/zen_files/" + name},
+        headers=SIDEQUEST_IP,
+    )
+    assert res.status_code == 500
+    assert not file_exists(base_url_fw, name)
+    assert get_lookups()[-1]["continuationId"] == "c1"
