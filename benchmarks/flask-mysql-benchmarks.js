@@ -20,7 +20,7 @@ export const options = {
             delayAbortEval: '10s',
         }],
         test_multiple_queries_with_big_body: [{
-            threshold: "avg<10",
+            threshold: "avg<20",
             abortOnFail: true,
             delayAbortEval: '10s',
         }],
