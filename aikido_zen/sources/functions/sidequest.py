@@ -1,7 +1,6 @@
 """Exports try_sidequest, which asks Aikido for a decoy for a Sidequest IP"""
 
 import base64
-import binascii
 import re
 import threading
 from collections import namedtuple
@@ -119,7 +118,7 @@ def parse_decoy(data):
         return None
     try:
         body = base64.b64decode(body_base64 or "", validate=True)
-    except binascii.Error:
+    except ValueError:
         return None
 
     headers = data.get("headers")

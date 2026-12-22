@@ -187,6 +187,7 @@ def test_outbound_blocking_stops_the_decoy_request_and_the_app_runs(monkeypatch)
         {**DECOY, "status": "200"},
         {**DECOY, "status": 204},
         {**DECOY, "bodyBase64": "not base64!"},
+        {**DECOY, "bodyBase64": "é"},
         {**DECOY, "bodyBase64": 5},
         {**DECOY, "headers": {"X-Bad\n": "a"}},
         {**DECOY, "headers": {"X-Bad": "a\r\nSet-Cookie: x"}},
