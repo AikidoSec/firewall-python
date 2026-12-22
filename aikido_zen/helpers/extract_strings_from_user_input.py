@@ -49,6 +49,8 @@ def _collect(obj, path, depth, results):
 
     if isinstance(obj, str):
         results[obj] = path_or_root
+        if "." not in obj:
+            return True
         decoded, claims = try_decode_as_jwt(obj)
         if decoded:
             child_results = {}
