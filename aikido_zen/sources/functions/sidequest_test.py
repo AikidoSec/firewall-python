@@ -328,6 +328,8 @@ def test_json_form_submits_strings_booleans_and_safe_numbers(monkeypatch):
     [
         (FORM, URLENCODED, None),
         (FORM, URLENCODED, b"answer=1&answer=2&challenge=c"),
+        (FORM, URLENCODED, b"answer=%FF%FE"),
+        (FORM, URLENCODED, b"answer=\xff\xfe"),
         ({**FORM, "continuationId": ""}, URLENCODED, b"answer=1"),
         ({**FORM, "bodyFields": "answer"}, URLENCODED, b"answer=1"),
         ({**FORM, "bodyFields": ["answer", 1]}, URLENCODED, b"answer=1"),
