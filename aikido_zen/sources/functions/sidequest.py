@@ -3,6 +3,7 @@
 import base64
 import re
 import threading
+import time
 from collections import namedtuple
 from wsgiref.util import is_hop_by_hop
 
@@ -74,6 +75,7 @@ def fetch_decoy(decoy_request, settings):
 
     result = {}
     timeout = settings["responseTimeoutMs"] / 1000
+    deadline = time.monotonic() + timeout
 
     def run():
         try:
@@ -97,8 +99,8 @@ def fetch_decoy(decoy_request, settings):
     except RuntimeError:
         inflight_requests.finish()
         return None
-    thread.join(timeout)
-    return result.get("data")
+    thread.join(deadline - time.monotonic())
+    return result.get("data") if time.monotonic() <= deadline else None
 
 
 def parse_decoy(data):
