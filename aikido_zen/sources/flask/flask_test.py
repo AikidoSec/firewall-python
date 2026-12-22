@@ -531,6 +531,32 @@ def test_sidequest_form_miss_leaves_the_whole_body_for_the_app_and_zen(
     assert len(lookups) == 2
 
 
+def test_sidequest_form_body_read_error_runs_the_app_and_is_counted(sidequest_app):
+    import io
+    from werkzeug.test import Client
+
+    app, lookups, answers = sidequest_app
+    answers.append(SIDEQUEST_FORM)
+
+    class BrokenInput(io.BytesIO):
+        def read(self, size=-1):
+            raise OSError("timed out")
+
+    @app.post("/create")
+    def view():
+        return "app"
+
+    response = Client(app).post(
+        "/create",
+        input_stream=BrokenInput(b"answer=AB12"),
+        content_type="application/x-www-form-urlencoded",
+        environ_overrides={"REMOTE_ADDR": "1.2.3.4"},
+    )
+    assert response.data == b"app"
+    assert len(lookups) == 1
+    assert get_cache().stats.total_hits == 1
+
+
 def test_client_ip_matches_proxy_fix_with_the_same_hop_count(body_app, monkeypatch):
     from flask import request
     from werkzeug.middleware.proxy_fix import ProxyFix

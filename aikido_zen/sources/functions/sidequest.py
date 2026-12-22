@@ -73,9 +73,13 @@ def try_sidequest(context, raw_path, read_body=None):
         "method": context.method,
         "path": raw_path,
     }
-    return parse_decoy(
-        fetch_decoy(decoy_request, read_body, context.sidequest_settings)
-    )
+    try:
+        return parse_decoy(
+            fetch_decoy(decoy_request, read_body, context.sidequest_settings)
+        )
+    except Exception as e:
+        logger.debug("Failed to serve Sidequest decoy: %s", type(e).__name__)
+        return None
 
 
 def fetch_decoy(decoy_request, read_body, settings):
@@ -185,7 +189,10 @@ def extract_form_fields(form_body, allowed_fields):
     media_type, body = form_body
     if media_type == "application/json":
         return extract_json_fields(body, allowed_fields)
-    pairs = parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True)
+    try:
+        pairs = parse_qsl(body.decode("utf-8"), keep_blank_values=True, errors="strict")
+    except UnicodeDecodeError:
+        return None
     fields = dict(pairs)
     # The app could read another value of a repeated field than the one that would be sent.
     if len(fields) != len(pairs):
