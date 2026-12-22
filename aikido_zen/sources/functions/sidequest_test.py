@@ -1,6 +1,7 @@
 import base64
 import http.server
 import json
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -133,6 +134,24 @@ def test_late_answer_runs_the_app_and_frees_its_slot_when_it_ends(monkeypatch):
         assert inflight_requests.count == 1
     finally:
         release.set()
+    assert wait_for_no_inflight_requests() == 0
+
+
+def test_answer_stored_after_the_deadline_runs_the_app(monkeypatch):
+    def post_holding_the_gil(*args, timeout, **kwargs):
+        end = time.monotonic() + timeout + 0.05
+        while time.monotonic() < end:
+            pass
+        return SimpleNamespace(status_code=200, json=lambda: DECOY)
+
+    monkeypatch.setattr(sidequest.requests, "post", post_holding_the_gil)
+    context = make_context(settings={**SETTINGS, "responseTimeoutMs": 50})
+    switch_interval = sys.getswitchinterval()
+    sys.setswitchinterval(10)
+    try:
+        assert try_sidequest(context, "/backups.zip") is None
+    finally:
+        sys.setswitchinterval(switch_interval)
     assert wait_for_no_inflight_requests() == 0
 
 
