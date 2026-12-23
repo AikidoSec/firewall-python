@@ -1,7 +1,8 @@
 from aikido_zen.context import Context, get_current_context
 from aikido_zen.middleware.asgi import send_status_code_and_text
 from .functions.request_handler import request_handler
-from .functions.sidequest import send_decoy, try_sidequest_asgi
+from .functions.request_decision import decide_asgi
+from .functions.sidequest import Decoy, send_decoy
 from ..helpers.get_argument import get_argument
 from ..helpers.keep_all_values import keep_all_values
 from ..helpers.logging import logger
@@ -63,15 +64,11 @@ async def _handle_request_after(func, instance, args, kwargs):
 
 async def _with_request_context(app, scope, receive, send, context):
     context.set_as_current_context()
-    pre_response = request_handler(stage="pre_response")
-    if context.sidequest_settings:
-        decoy, receive = await try_sidequest_asgi(context, scope, receive)
-        if decoy is not None:
-            # Return before the request is counted, because decoys aren't app requests.
-            return await send_decoy(send, decoy)
-    request_handler(stage="init")
-    if pre_response:
-        return await send_status_code_and_text(send, pre_response)
+    decision, receive = await decide_asgi(context, scope, receive)
+    if isinstance(decision, Decoy):
+        return await send_decoy(send, decision)
+    if decision:
+        return await send_status_code_and_text(send, decision)
     return await app(scope, receive, send)
 
 

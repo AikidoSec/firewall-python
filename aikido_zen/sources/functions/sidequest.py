@@ -1,4 +1,4 @@
-"""Exports try_sidequest, try_sidequest_async, try_sidequest_asgi and send_decoy"""
+"""Exports try_sidequest, try_sidequest_async and send_decoy"""
 
 import asyncio
 import base64
@@ -13,8 +13,6 @@ from urllib.parse import parse_qsl
 from wsgiref.util import is_hop_by_hop
 
 import aikido_zen.background_process.requests as requests
-from aikido_zen.context.asgi.get_raw_path import get_raw_path
-from aikido_zen.context.asgi.read_form_body import FormBody
 from aikido_zen.helpers.is_protection_forced_off_cached import (
     is_protection_forced_off_cached,
 )
@@ -118,13 +116,6 @@ def decoy_request_for(context, raw_path):
         "method": context.method,
         "path": raw_path,
     }
-
-
-async def try_sidequest_asgi(context, scope, receive):
-    """try_sidequest_async for an ASGI app. Returns the decoy or None, and the app's receive."""
-    form_body = FormBody(scope, receive)
-    decoy = await try_sidequest_async(context, get_raw_path(scope), form_body.read)
-    return decoy, form_body.receive
 
 
 async def send_decoy(send, decoy):

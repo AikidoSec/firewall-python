@@ -1,14 +1,4 @@
-"""Exports pre_response_middleware and respond"""
-
-from ..functions.request_handler import request_handler
-
-
-def pre_response_middleware(request):
-    """Checks a request before Django's middleware, which can answer it without a view"""
-    response = request_handler(stage="pre_response")
-    if response:
-        return respond(request, response[0], response[1])
-    return None
+"""Exports respond"""
 
 
 def respond(request, content, status, headers=()):

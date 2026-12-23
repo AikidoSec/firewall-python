@@ -1,4 +1,3 @@
-from functools import partial
 from weakref import ref
 from aikido_zen.context import Context, current_context
 from aikido_zen.helpers.get_argument import get_argument
@@ -8,10 +7,8 @@ from .extract_cookies import extract_cookies_from_flask_request_and_save_data
 from .extract_query import extract_query_from_flask_request_and_save_data
 from .extract_view_args import extract_view_args_from_flask_request_and_save_data
 import aikido_zen.sources.functions.request_handler as funcs
-from aikido_zen.sources.functions.request_handler import pre_response as should_block
-from aikido_zen.sources.functions.sidequest import try_sidequest
-from aikido_zen.context.wsgi.get_raw_path import get_raw_path
-from aikido_zen.context.wsgi.read_form_body import read_form_body
+from aikido_zen.sources.functions.request_decision import decide_wsgi
+from aikido_zen.sources.functions.sidequest import Decoy
 from aikido_zen.sources.functions.response_with_context import (
     keep_context_for_body,
     record_file,
@@ -68,21 +65,17 @@ def _call(func, instance, args, kwargs):
     environ["aikido_zen.context"] = ref(context1)
     context1.set_as_current_context()
 
-    # Checks for blocked IPs, blocked UAs, ...
-    should_block_current_request = should_block()
-
-    if context1.sidequest_settings:
-        read_body = partial(read_form_body, environ)
-        decoy = try_sidequest(context1, get_raw_path(environ), read_body)
-        if decoy is not None:
-            # Return before the request is counted, because decoys aren't app requests.
-            return respond(
-                environ, start_response, decoy.body, decoy.status, headers=decoy.headers
-            )
-
-    funcs.request_handler(stage="init")
-    if should_block_current_request is not None:
-        msg, status_code = should_block_current_request
+    decision = decide_wsgi(context1, environ)
+    if isinstance(decision, Decoy):
+        return respond(
+            environ,
+            start_response,
+            decision.body,
+            decision.status,
+            headers=decision.headers,
+        )
+    if decision is not None:
+        msg, status_code = decision
         return respond(environ, start_response, msg, status_code, mimetype="text/plain")
 
 

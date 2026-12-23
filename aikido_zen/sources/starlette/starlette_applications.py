@@ -3,7 +3,8 @@
 from aikido_zen.context import Context, current_context
 from aikido_zen.middleware.asgi import send_status_code_and_text
 from ..functions.request_handler import request_handler, outer_request_state
-from ..functions.sidequest import send_decoy, try_sidequest_asgi
+from ..functions.request_decision import decide_asgi
+from ..functions.sidequest import Decoy, send_decoy
 from ...helpers.get_argument import get_argument
 from ...sinks import on_import, patch_function, before_modify_return
 
@@ -38,15 +39,11 @@ async def _with_request_context(app, scope, receive, send, context, request_stat
     context_token = current_context.set(context)
     state_token = outer_request_state.set(request_state)
     try:
-        blocked = request_handler(stage="pre_response")
-        if context.sidequest_settings:
-            decoy, receive = await try_sidequest_asgi(context, scope, receive)
-            if decoy is not None:
-                # Return before the request is counted, because decoys aren't app requests.
-                return await send_decoy(send, decoy)
-        request_handler(stage="init")
-        if blocked:
-            return await send_status_code_and_text(send, blocked)
+        decision, receive = await decide_asgi(context, scope, receive)
+        if isinstance(decision, Decoy):
+            return await send_decoy(send, decision)
+        if decision:
+            return await send_status_code_and_text(send, decision)
         return await app(scope, receive, _report_status(request_state, send))
     finally:
         outer_request_state.reset(state_token)
