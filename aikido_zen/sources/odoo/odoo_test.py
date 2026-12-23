@@ -351,7 +351,7 @@ def _application(monkeypatch, odoo_call, blocked=None):
     module = _odoo_http()
     module.Application.__call__ = odoo_call
     odoo_source.patch_odoo_http(module)
-    monkeypatch.setattr(odoo_source, "should_block", lambda: blocked)
+    monkeypatch.setattr(odoo_source.funcs, "pre_response", lambda: blocked)
     return module.Application()
 
 
@@ -578,6 +578,7 @@ def test_post_response_gets_the_status_odoo_sent(
 
     assert list(application(dict(ENVIRON), lambda *args: None)) == [b"ok"]
     assert stages == [
+        {"stage": "pre_response"},
         {"stage": "init"},
         {"stage": "post_response", "status_code": status_code},
     ]

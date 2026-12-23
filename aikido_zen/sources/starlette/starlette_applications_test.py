@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from aikido_zen.context import current_context
+import aikido_zen.sources.functions.request_handler as funcs
 from aikido_zen.sources.functions.request_handler import request_handler
 from aikido_zen.test_utils import fake_sidequest
 from aikido_zen.thread.thread_cache import get_cache
@@ -15,11 +16,10 @@ from . import starlette_applications, starlette_routing
 def calls(monkeypatch):
     current_context.set(None)
     recorded = []
-    monkeypatch.setattr(
-        starlette_applications,
-        "request_handler",
-        lambda **kwargs: recorded.append(kwargs),
-    )
+    for module in (starlette_applications, funcs):
+        monkeypatch.setattr(
+            module, "request_handler", lambda **kwargs: recorded.append(kwargs)
+        )
     yield recorded
     current_context.set(None)
 
@@ -130,6 +130,7 @@ async def test_a_blocked_request_is_answered_without_the_app_and_not_reported(
         return None
 
     monkeypatch.setattr(starlette_applications, "request_handler", block_the_request)
+    monkeypatch.setattr(funcs, "request_handler", block_the_request)
     app = AsyncMock()
 
     sent = await call(app, make_scope(path="/no-route-here"))
@@ -197,6 +198,7 @@ async def test_only_a_response_from_a_route_is_used_for_route_discovery(
 @pytest.fixture
 def sidequest(monkeypatch):
     monkeypatch.setattr(starlette_applications, "request_handler", request_handler)
+    monkeypatch.setattr(funcs, "request_handler", request_handler)
     get_cache().reset()
     yield fake_sidequest(monkeypatch, ["1.1.1.1"])
     get_cache().reset()

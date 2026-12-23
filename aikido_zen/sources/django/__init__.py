@@ -2,14 +2,13 @@
 
 from functools import partial
 from aikido_zen.context import current_context
-from aikido_zen.context.asgi.get_raw_path import get_raw_path as get_asgi_raw_path
 from aikido_zen.context.django import django_request_context
-from aikido_zen.context.wsgi.get_raw_path import get_raw_path
 from ..functions.request_handler import request_handler
-from ..functions.sidequest import try_sidequest, try_sidequest_async
+from ..functions.request_decision import decide_asgi, decide_wsgi
+from ..functions.sidequest import Decoy
 from .run_init_stage import run_init_stage
 from .stream_context import keep_context_for_stream
-from .pre_response_middleware import pre_response_middleware, respond
+from .pre_response_middleware import respond
 from .extract_body import read_form_body, read_form_body_async
 from ...helpers.get_argument import get_argument
 from ...sinks import on_import, patch_function, before, before_async
@@ -34,15 +33,11 @@ def _with_request_context(func, instance, args, kwargs):
     context = django_request_context(request)
     token = current_context.set(context)
     try:
-        blocked = pre_response_middleware(request)
-        if context and context.sidequest_settings:
-            read_body = partial(read_form_body, request)
-            decoy = try_sidequest(context, get_raw_path(request.META), read_body)
-            if decoy is not None:
-                # Return before the request is counted, because decoys aren't app requests.
-                return respond(request, decoy.body, decoy.status, decoy.headers)
-        request_handler(stage="init")
-        response = blocked or func(*args, **kwargs)
+        read_body = partial(read_form_body, request)
+        decision = decide_wsgi(context, request.META, read_body)
+        if isinstance(decision, Decoy):
+            return respond(request, decision.body, decision.status, decision.headers)
+        response = respond(request, *decision) if decision else func(*args, **kwargs)
         # A middleware can answer any path, for example with a redirect to HTTPS, so
         # only a request that matched a URL pattern adds a route.
         request_handler(
@@ -61,15 +56,13 @@ async def _with_request_context_async(func, instance, args, kwargs):
     context = django_request_context(request)
     token = current_context.set(context)
     try:
-        blocked = pre_response_middleware(request)
-        if context and context.sidequest_settings:
-            read_body = partial(read_form_body_async, request)
-            raw_path = get_asgi_raw_path(request.scope)
-            decoy = await try_sidequest_async(context, raw_path, read_body)
-            if decoy is not None:
-                return respond(request, decoy.body, decoy.status, decoy.headers)
-        request_handler(stage="init")
-        response = blocked or await func(*args, **kwargs)
+        read_body = partial(read_form_body_async, request)
+        decision, _ = await decide_asgi(context, request.scope, read_body=read_body)
+        if isinstance(decision, Decoy):
+            return respond(request, decision.body, decision.status, decision.headers)
+        response = (
+            respond(request, *decision) if decision else await func(*args, **kwargs)
+        )
         request_handler(
             stage="post_response",
             status_code=response.status_code,
