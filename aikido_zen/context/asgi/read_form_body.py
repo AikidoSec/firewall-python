@@ -24,11 +24,15 @@ class FormBody:
         self.messages = deque()
 
     async def read(self, max_bytes):
-        headers = {
-            FORM_HEADERS[name.lower()]: value.decode("latin-1")
+        fields = [
+            (FORM_HEADERS[name.lower()], value.decode("latin-1"))
             for name, value in self.scope["headers"]
             if name.lower() in FORM_HEADERS
-        }
+        ]
+        headers = dict(fields)
+        # The app could read another value of a repeated header than the one checked here.
+        if len(headers) < len(fields):
+            return None
         form = parse_form_headers(headers, max_bytes)
         if form is None:
             return None
