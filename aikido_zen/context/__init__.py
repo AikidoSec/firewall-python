@@ -148,6 +148,14 @@ class Context:
             if parsed_body:
                 self.body = parsed_body
 
+    def update_input(self, source, value):
+        if source == "body":
+            self.set_body(value)
+        else:
+            setattr(self, source, value)
+        # A check that ran earlier in the request may have cached the old value.
+        self.parsed_userinput.clear()
+
     def get_route_metadata(self):
         """Returns a route_metadata object"""
         return {

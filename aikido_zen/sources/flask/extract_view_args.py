@@ -8,7 +8,7 @@ def extract_view_args_from_flask_request_and_save_data(req):
 
     try:
         if getattr(req, "view_args"):
-            context.route_params = dict(req.view_args)
+            context.update_input("route_params", dict(req.view_args))
             context.set_as_current_context()
     except Exception as e:
         logger.debug("Exception occurred whilst extracting flask view args data: %s", e)

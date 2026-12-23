@@ -319,6 +319,16 @@ def test_set_protection_forced_off():
     assert context.protection_forced_off is None
 
 
+def test_update_input_clears_the_cached_strings():
+    context = Context(req=basic_wsgi_req, body=None, source="flask")
+    context.parsed_userinput["cookies"] = {"abc123xyz456": ".sessionId"}
+
+    context.update_input("cookies", {"sessionId": "new"})
+
+    assert context.cookies == {"sessionId": "new"}
+    assert context.parsed_userinput == {}
+
+
 def test_set_bytes_with_invalid_utf8_prefix():
     # Regression: AIKIDO-5RDTZW1V — a single invalid UTF-8 byte (e.g. \xff) prepended
     # to a path traversal payload must not bypass detection.  The body must be decoded
