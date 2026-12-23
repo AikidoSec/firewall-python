@@ -170,6 +170,19 @@ def test_answer_after_the_deadline_runs_the_app(monkeypatch):
     assert wait_for_no_inflight_requests() == 0
 
 
+def test_call_whose_thread_starts_after_the_deadline_is_not_sent(monkeypatch):
+    caller = threading.current_thread()
+    clock = SimpleNamespace(
+        monotonic=lambda: 0.0 if threading.current_thread() is caller else 1.0
+    )
+    post = answer(DECOY)
+    monkeypatch.setattr(sidequest, "time", clock)
+    monkeypatch.setattr(sidequest.requests, "post", post)
+    assert try_sidequest(make_context(), "/backups.zip", None) is None
+    assert wait_for_no_inflight_requests() == 0
+    post.assert_not_called()
+
+
 def test_no_decoy_request_at_the_in_flight_limit(monkeypatch):
     post = answer(DECOY)
     monkeypatch.setattr(sidequest.requests, "post", post)
@@ -390,5 +403,5 @@ def test_no_form_submit_after_the_deadline(monkeypatch):
         return URLENCODED, b"answer=1"
 
     assert try_sidequest(context, "/backups.zip", slow_read_body) is None
+    assert wait_for_no_inflight_requests() == 0
     assert post.call_count == 1
-    assert inflight_requests.count == 0

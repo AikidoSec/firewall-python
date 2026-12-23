@@ -120,14 +120,14 @@ def fetch_decoy(decoy_request, read_body, settings):
 def start_call(token, deadline, route, payload):
     """Posts to Aikido in a thread and returns a Future that resolves to its answer or None"""
     call = concurrent.futures.Future()
-    timeout = deadline - time.monotonic()
-    if timeout <= 0:
-        call.set_result(None)
-        return call
 
     def run():
         data = None
         try:
+            # The thread can start late, so it measures the time left itself.
+            timeout = deadline - time.monotonic()
+            if timeout <= 0:
+                return
             res = requests.post(
                 get_api_url() + "api/runtime/sidequest/" + route,
                 json=payload,
