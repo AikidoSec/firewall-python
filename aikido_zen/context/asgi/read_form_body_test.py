@@ -74,6 +74,11 @@ async def test_body_shorter_than_its_length_is_left_for_the_app():
     [
         make_scope(11, content_encoding="gzip"),
         make_scope(11, transfer_encoding="chunked"),
+        {"headers": [(b"content-type", b"text/plain")] + make_scope(11)["headers"]},
+        {
+            "headers": make_scope(11, content_encoding="gzip")["headers"]
+            + [(b"content-encoding", b"")]
+        },
     ],
 )
 async def test_other_bodies_are_not_read(scope):
