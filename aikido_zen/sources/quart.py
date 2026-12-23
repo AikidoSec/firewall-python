@@ -40,7 +40,7 @@ async def _handle_request_before(func, instance, args, kwargs):
         # A body Quart cannot parse must not skip the steps below.
         logger.debug("Exception occurred whilst reading quart body : %s", e)
         context.set_body(await request.get_data())
-    context.cookies = keep_all_values(request.cookies)
+    context.update_input("cookies", keep_all_values(request.cookies))
     context.set_as_current_context()
 
 

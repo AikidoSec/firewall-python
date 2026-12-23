@@ -46,8 +46,7 @@ def _body_read_after(func, instance, args, kwargs, return_value):
     if form:
         body = keep_all_values(form)
         if context.body != body:
-            context.set_body(body)
-            context.parsed_userinput.pop("body", None)
+            context.update_input("body", body)
     elif context.body is None and return_value:
         context.set_body(return_value)
 

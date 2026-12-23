@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 from werkzeug.datastructures import MultiDict
 
 import aikido_zen.test_utils as test_utils
+from aikido_zen.context.parse_cookies import parse_cookies
 from aikido_zen.context import current_context
 from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
     context_contains_sql_injection,
@@ -19,6 +20,29 @@ def run_around_tests():
 
 async def original(request):
     return None
+
+
+@pytest.mark.asyncio
+async def test_quart_cookies_are_inspected_after_an_earlier_check():
+    attack = "Pops' OR '1'='1' --;x"
+
+    def check(sql):
+        return context_contains_sql_injection(
+            sql=sql, operation="op", context=context, dialect="postgres"
+        )
+
+    context = test_utils.generate_and_set_context()
+    context.cookies = parse_cookies(f'name="{attack}"')
+    check("SELECT * FROM sessions")
+    request = MagicMock(is_json=False)
+    request.form = AsyncMock(return_value={})()
+    request.data = AsyncMock(return_value=b"")()
+    request.cookies = MultiDict({"name": attack})
+
+    await _handle_request_before(original, None, (request,), {})
+
+    result = check(f"SELECT * FROM pets WHERE name = '{attack}'")
+    assert (result.get("source"), result.get("payload")) == ("cookies", attack)
 
 
 @pytest.mark.asyncio
