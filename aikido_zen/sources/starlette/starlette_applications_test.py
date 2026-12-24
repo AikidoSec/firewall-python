@@ -137,7 +137,7 @@ async def test_a_blocked_request_is_answered_without_the_app_and_not_reported(
 
     app.assert_not_awaited()
     assert sent == ["http.response.start", "http.response.body"]
-    assert calls == [{"stage": "pre_response"}, {"stage": "init"}]
+    assert calls == [{"stage": "pre_response"}]
 
 
 @pytest.mark.asyncio
@@ -277,7 +277,7 @@ def test_sidequest_ip_on_a_loop_that_is_not_asyncio_runs_the_app(sidequest):
 
 
 @pytest.mark.asyncio
-async def test_blocked_request_is_counted_and_gets_no_decoy(sidequest):
+async def test_blocked_request_is_not_counted_and_gets_no_decoy(sidequest):
     lookups, _ = sidequest
     get_cache().apply_firewall_lists(
         {"blockedIPAddresses": [{"description": "test", "ips": ["1.1.1.1"]}]}
@@ -286,7 +286,7 @@ async def test_blocked_request_is_counted_and_gets_no_decoy(sidequest):
     _, sent = await send_request(AsyncMock(), make_scope())
 
     assert sent[0]["status"] == 403
-    assert get_cache().stats.total_hits == 1
+    assert get_cache().stats.total_hits == 0
     assert lookups == []
 
 

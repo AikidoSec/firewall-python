@@ -484,11 +484,11 @@ def test_a_blocked_request_is_closed_with_its_response(asgi, monkeypatch):
     assert len(closed) == 1
 
 
-def test_a_blocked_request_is_counted_once():
+def test_a_blocked_request_is_not_counted():
     block_ips("127.0.0.1")
     with override_settings(MIDDLEWARE=[f"{__name__}.use_the_real_ip_header"]):
         assert Client().get("/free", HTTP_X_REAL_IP="5.6.7.8").status_code == 403
-    assert get_cache().stats.total_hits == 1
+    assert get_cache().stats.total_hits == 0
 
 
 @pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
@@ -581,11 +581,11 @@ def test_sidequest_miss_runs_the_app(asgi, sidequest):
 
 
 @pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
-def test_blocked_request_is_counted_and_gets_no_decoy(asgi, sidequest):
+def test_blocked_request_is_not_counted_and_gets_no_decoy(asgi, sidequest):
     lookups, _ = sidequest
     block_ips("1.1.1.1", "127.0.0.1")
     assert send(asgi)[0] == 403
-    assert get_cache().stats.total_hits == 1
+    assert get_cache().stats.total_hits == 0
     assert lookups == []
 
 
