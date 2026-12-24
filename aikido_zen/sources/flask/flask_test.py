@@ -430,7 +430,7 @@ def test_sidequest_decoy_is_not_counted_when_stats_sync_during_its_request(
     assert get_cache().stats.total_hits == 0
 
 
-def test_blocked_request_is_counted_and_gets_no_decoy(sidequest_app):
+def test_blocked_request_is_not_counted_and_gets_no_decoy(sidequest_app):
     from werkzeug.test import Client
 
     app, lookups, _ = sidequest_app
@@ -440,7 +440,7 @@ def test_blocked_request_is_counted_and_gets_no_decoy(sidequest_app):
 
     response = Client(app).get("/", environ_overrides={"REMOTE_ADDR": "1.2.3.4"})
     assert response.status_code == 403
-    assert get_cache().stats.total_hits == 1
+    assert get_cache().stats.total_hits == 0
     assert lookups == []
 
 

@@ -690,7 +690,7 @@ def test_sidequest_decoy_is_served_before_the_request_is_counted(sidequest):
     assert get_cache().stats.total_hits == 0
 
 
-def test_blocked_request_is_counted_and_gets_no_decoy(sidequest):
+def test_blocked_request_is_not_counted_and_gets_no_decoy(sidequest):
     lookups, _ = sidequest
     get_cache().apply_firewall_lists(
         {"blockedIPAddresses": [{"description": "test", "ips": ["198.51.100.23"]}]}
@@ -704,7 +704,7 @@ def test_blocked_request_is_counted_and_gets_no_decoy(sidequest):
     )
 
     assert response.status_code == 403
-    assert get_cache().stats.total_hits == 1
+    assert get_cache().stats.total_hits == 0
     assert lookups == []
 
 
