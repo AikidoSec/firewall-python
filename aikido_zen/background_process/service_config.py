@@ -106,10 +106,10 @@ class ServiceConfig:
             data["excluded_user_ids_from_rate_limiting"]
         )
         config.request_count_exclusions_exact = set(
-            data["request_count_exclusions_exact"]
+            data.get("request_count_exclusions_exact", [])
         )
         config.request_count_exclusions_suffix = tuple(
-            data["request_count_exclusions_suffix"]
+            data.get("request_count_exclusions_suffix", [])
         )
         config.update_enabled_features(data["enabled_features"])
         return config
