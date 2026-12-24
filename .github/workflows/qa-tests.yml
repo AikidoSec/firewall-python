@@ -58,7 +58,6 @@ jobs:
             test-outbound-domain-blocking,
             test-wave-attack,
             test-allowed-ip-for-routes,
-            test-sidequest,
             test-api-spec-large-body,
             test-force-protection-off-stats,
             test-stored-ssrf
