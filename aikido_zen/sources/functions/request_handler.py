@@ -23,7 +23,7 @@ def request_handler(stage, status_code=0, discover_route=True):
         if stage == "init":
             cache = get_cache()
             context = ctx.get_current_context()
-            if context and cache and not cache.is_bypassed_ip(context.remote_address):
+            if context and cache.config.should_count_request(context):
                 cache.stats.increment_total_hits()
         if stage == "pre_response":
             return pre_response()
