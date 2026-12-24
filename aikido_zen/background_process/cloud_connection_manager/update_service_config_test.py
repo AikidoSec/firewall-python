@@ -374,3 +374,48 @@ def test_update_service_config_excluded_user_ids_not_array():
         connection_manager.conf.is_user_excluded_from_rate_limiting("not-an-array")
         is False
     )
+
+
+def test_update_service_config_request_count_exclusions():
+    connection_manager = MagicMock()
+    connection_manager.conf = ServiceConfig(
+        endpoints=[],
+        last_updated_at=0,
+        blocked_uids=set(),
+        bypassed_ips=[],
+        received_any_stats=False,
+    )
+    connection_manager.block = False
+
+    res = {
+        "success": True,
+        "requestCountExclusions": {"exact": ["/api/create"], "suffix": ["/health"]},
+    }
+
+    update_service_config(connection_manager, res)
+
+    assert connection_manager.conf.request_count_exclusions_exact == {"/api/create"}
+    assert connection_manager.conf.request_count_exclusions_suffix == ("/health",)
+
+
+@pytest.mark.parametrize("exclusions", [None, "not-an-object", ["/health"]])
+def test_update_service_config_keeps_request_count_exclusions_without_an_object(
+    exclusions,
+):
+    connection_manager = MagicMock()
+    connection_manager.conf = ServiceConfig(
+        endpoints=[],
+        last_updated_at=0,
+        blocked_uids=set(),
+        bypassed_ips=[],
+        received_any_stats=False,
+    )
+    connection_manager.block = False
+    connection_manager.conf.update_request_count_exclusions({"suffix": ["/health"]})
+
+    update_service_config(connection_manager, {"success": True})
+    update_service_config(
+        connection_manager, {"success": True, "requestCountExclusions": exclusions}
+    )
+
+    assert connection_manager.conf.request_count_exclusions_suffix == ("/health",)
