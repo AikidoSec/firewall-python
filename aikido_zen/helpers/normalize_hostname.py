@@ -2,7 +2,7 @@ def normalize_hostname(hostname):
     if not hostname or not isinstance(hostname, str):
         return hostname
 
-    # Lowercase and strip trailing dot (DNS resolvers may return FQDNs like "example.com.")
+    # DNS ignores case and a trailing dot, so "Evil.com." must match "evil.com".
     result = hostname.lower().rstrip(".")
 
     try:

@@ -3,7 +3,7 @@ Test module for normalize_hostname function
 """
 
 import pytest
-from aikido_zen.sinks.socket.normalize_hostname import normalize_hostname
+from aikido_zen.helpers.normalize_hostname import normalize_hostname
 
 
 def test_normalize_hostname_none():
