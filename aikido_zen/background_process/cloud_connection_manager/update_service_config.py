@@ -34,6 +34,11 @@ def update_service_config(connection_manager, res):
             excluded_user_ids
         )
 
+    if isinstance(res.get("requestCountExclusions"), dict):
+        connection_manager.conf.update_request_count_exclusions(
+            res["requestCountExclusions"]
+        )
+
     # Handle outbound request blocking configuration
     if "blockNewOutgoingRequests" in res:
         connection_manager.conf.set_block_new_outgoing_requests(

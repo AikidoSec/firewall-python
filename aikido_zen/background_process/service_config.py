@@ -26,6 +26,8 @@ class ServiceConfig:
         self.block_new_outgoing_requests = False
         self.outbound_domains = {}
         self.excluded_user_ids_from_rate_limiting = set()
+        self.request_count_exclusions_exact = set()
+        self.request_count_exclusions_suffix = ()
         self.enabled_features = set()
 
     def update(
@@ -81,6 +83,10 @@ class ServiceConfig:
             "excluded_user_ids_from_rate_limiting": list(
                 self.excluded_user_ids_from_rate_limiting
             ),
+            "request_count_exclusions_exact": list(self.request_count_exclusions_exact),
+            "request_count_exclusions_suffix": list(
+                self.request_count_exclusions_suffix
+            ),
             "enabled_features": list(self.enabled_features),
         }
 
@@ -98,6 +104,12 @@ class ServiceConfig:
         config.outbound_domains = data["outbound_domains"]
         config.update_excluded_user_ids_from_rate_limiting(
             data["excluded_user_ids_from_rate_limiting"]
+        )
+        config.request_count_exclusions_exact = set(
+            data.get("request_count_exclusions_exact", [])
+        )
+        config.request_count_exclusions_suffix = tuple(
+            data.get("request_count_exclusions_suffix", [])
         )
         config.update_enabled_features(data["enabled_features"])
         return config
@@ -125,6 +137,25 @@ class ServiceConfig:
     def is_user_excluded_from_rate_limiting(self, user_id):
         """Checks if the user ID is excluded from rate limiting"""
         return str(user_id) in self.excluded_user_ids_from_rate_limiting
+
+    def update_request_count_exclusions(self, exclusions):
+        """Replaces the routes that aren't counted in the total request count"""
+        self.request_count_exclusions_exact = set(exclusions.get("exact") or [])
+        # An empty suffix would match every route.
+        self.request_count_exclusions_suffix = tuple(
+            suffix for suffix in exclusions.get("suffix") or [] if suffix
+        )
+
+    def should_count_request(self, context):
+        """Checks if the request counts in the total: bypassed IPs and excluded routes don't"""
+        if self.bypassed_ips.has(context.remote_address):
+            return False
+        route = context.route
+        if not route:
+            return True
+        if route in self.request_count_exclusions_exact:
+            return False
+        return not route.endswith(self.request_count_exclusions_suffix)
 
     def update_enabled_features(self, features):
         """Sets the server-provided feature flags"""

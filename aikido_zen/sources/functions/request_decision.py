@@ -16,14 +16,16 @@ def decide_wsgi(context, environ, read_body=None):
     None to run the app. `read_body` reads a Sidequest form, by default from the environ.
     """
     blocked = funcs.request_handler(stage="pre_response")
+    if blocked is not None:
+        return blocked
     if context and context.sidequest_settings:
         read_body = read_body or partial(read_form_body, environ)
         decoy = try_sidequest(context, get_raw_path(environ), read_body)
         if decoy is not None:
-            # Return before the request is counted, because decoys aren't app requests.
             return decoy
+    # "init" counts the request. Blocks and decoys aren't app requests, so they return before it.
     funcs.request_handler(stage="init")
-    return blocked
+    return None
 
 
 async def decide_asgi(context, scope, receive=None, read_body=None):
@@ -32,6 +34,8 @@ async def decide_asgi(context, scope, receive=None, read_body=None):
     Also returns the receive that the app reads its body from.
     """
     blocked = funcs.request_handler(stage="pre_response")
+    if blocked is not None:
+        return blocked, receive
     if context and context.sidequest_settings:
         if read_body is None:
             form_body = FormBody(scope, receive)
@@ -40,4 +44,4 @@ async def decide_asgi(context, scope, receive=None, read_body=None):
         if decoy is not None:
             return decoy, receive
     funcs.request_handler(stage="init")
-    return blocked, receive
+    return None, receive

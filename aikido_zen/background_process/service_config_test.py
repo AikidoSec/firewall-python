@@ -2,6 +2,7 @@ import json
 
 import pytest
 from .service_config import ServiceConfig
+from aikido_zen.test_utils.context_utils import generate_context
 from aikido_zen.helpers.ip_matcher import IPMatcher
 from aikido_zen.sources.functions.ip_allowed_to_access_route import (
     ip_allowed_to_access_route,
@@ -402,6 +403,57 @@ def test_excluded_user_ids_from_rate_limiting():
     assert config.is_user_excluded_from_rate_limiting("user3") is False
 
 
+@pytest.mark.parametrize(
+    "ip, route, counted",
+    [
+        ("1.1.1.1", "/api/create", False),
+        ("1.1.1.1", "/api/create/:number", True),
+        ("1.1.1.1", "/health", False),
+        ("1.1.1.1", "/api/v1/health", False),
+        ("1.1.1.1", "/healthz", True),
+        ("1.1.1.1", "/", True),
+        ("1.1.1.1", None, True),
+        ("10.1.2.3", "/", False),
+    ],
+)
+def test_should_count_request(ip, route, counted):
+    config = ServiceConfig(
+        endpoints=[],
+        last_updated_at=0,
+        blocked_uids=set(),
+        bypassed_ips=["10.0.0.0/8"],
+        received_any_stats=False,
+    )
+    config.update_request_count_exclusions(
+        {"exact": ["/api/create"], "suffix": ["", "/health"]}
+    )
+    context = generate_context(ip=ip)
+    context.route = route
+
+    assert config.should_count_request(context) is counted
+
+
+def test_request_count_exclusions_are_replaced():
+    config = ServiceConfig(
+        endpoints=[],
+        last_updated_at=0,
+        blocked_uids=set(),
+        bypassed_ips=[],
+        received_any_stats=False,
+    )
+    config.update_request_count_exclusions(
+        {"exact": ["/api/create"], "suffix": ["/health"]}
+    )
+
+    config.update_request_count_exclusions({"suffix": ["/readyz"]})
+    assert config.should_count_request(generate_context(route="/api/create"))
+    assert config.should_count_request(generate_context(route="/health"))
+    assert not config.should_count_request(generate_context(route="/readyz"))
+
+    config.update_request_count_exclusions({"exact": None, "suffix": None})
+    assert config.should_count_request(generate_context(route="/readyz"))
+
+
 def full_config():
     config = ServiceConfig(
         endpoints=[
@@ -432,6 +484,7 @@ def full_config():
     config.set_block_new_outgoing_requests(True)
     config.update_outbound_domains([{"hostname": "api.example.com", "mode": "allow"}])
     config.update_excluded_user_ids_from_rate_limiting(["excluded-user"])
+    config.update_request_count_exclusions({"exact": ["/ping"], "suffix": ["/health"]})
     config.update_enabled_features(["realtime_updates"])
     return config
 
@@ -455,6 +508,9 @@ def test_config_rebuilt_from_json_matches_the_original():
     assert not copy.is_bypassed_ip("1.2.3.4")
     assert copy.blocked_uids == {"blocked-user"}
     assert copy.is_user_excluded_from_rate_limiting("excluded-user")
+    assert not copy.should_count_request(generate_context(route="/ping"))
+    assert not copy.should_count_request(generate_context(route="/api/health"))
+    assert copy.should_count_request(generate_context(route="/admin"))
     assert copy.is_feature_enabled("realtime_updates")
     assert copy.should_block_outgoing_request("other.example.com")
     assert not copy.should_block_outgoing_request("api.example.com")
@@ -464,3 +520,14 @@ def test_config_rebuilt_from_json_matches_the_original():
     assert endpoint["allowedIPAddresses"].has("1.2.3.4")
     assert not endpoint["allowedIPAddresses"].has("5.6.7.8")
     assert endpoint["rateLimiting"]["maxRequests"] == 10
+
+
+def test_config_from_older_version_without_request_count_exclusions():
+    data = full_config().to_dict()
+    del data["request_count_exclusions_exact"]
+    del data["request_count_exclusions_suffix"]
+
+    config = ServiceConfig.from_dict(json.loads(json.dumps(data)))
+
+    assert config.blocked_uids == {"blocked-user"}
+    assert config.should_count_request(generate_context(route="/api/health"))

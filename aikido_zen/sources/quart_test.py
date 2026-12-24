@@ -122,7 +122,7 @@ async def test_sidequest_decoy_is_served_before_the_request_is_counted(sidequest
 
 
 @pytest.mark.asyncio
-async def test_blocked_request_is_counted_and_gets_no_decoy(sidequest):
+async def test_blocked_request_is_not_counted_and_gets_no_decoy(sidequest):
     lookups, _ = sidequest
     get_cache().apply_firewall_lists(
         {"blockedIPAddresses": [{"description": "test", "ips": ["1.1.1.1"]}]}
@@ -131,7 +131,7 @@ async def test_blocked_request_is_counted_and_gets_no_decoy(sidequest):
     sent = await serve(AsyncMock(), "/", b"/")
 
     assert sent[0]["status"] == 403
-    assert get_cache().stats.total_hits == 1
+    assert get_cache().stats.total_hits == 0
     assert lookups == []
 
 

@@ -113,6 +113,7 @@ def test_bypassed_ip_no_stats_in_init():
 
     context = MagicMock()
     context.remote_address = "1.2.3.4"
+    context.route = "/"
     with patch("aikido_zen.context.get_current_context", return_value=context):
         request_handler("init")
 
@@ -126,10 +127,30 @@ def test_non_bypassed_ip_increments_stats_in_init():
 
     context = MagicMock()
     context.remote_address = "1.2.3.4"
+    context.route = "/"
     with patch("aikido_zen.context.get_current_context", return_value=context):
         request_handler("init")
 
     assert cache.stats.get_record()["requests"]["total"] == 1
+
+
+def test_excluded_route_is_not_counted_but_is_discovered():
+    cache = get_cache()
+    cache.config.update_request_count_exclusions(
+        {"exact": ["/api/create"], "suffix": ["", "/health"]}
+    )
+
+    for route in ["/api/create", "/api/v1/health", "/api/pets"]:
+        set_context("1.2.3.4", route=route)
+        request_handler("init")
+        request_handler("post_response", status_code=200)
+
+    assert cache.stats.get_record()["requests"]["total"] == 1
+    assert set(cache.routes.routes) == {
+        "POST:/api/create",
+        "POST:/api/v1/health",
+        "POST:/api/pets",
+    }
 
 
 def test_bypassed_ip_no_route_tracking_in_post_response(mock_context):
