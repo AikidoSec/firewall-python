@@ -520,3 +520,14 @@ def test_config_rebuilt_from_json_matches_the_original():
     assert endpoint["allowedIPAddresses"].has("1.2.3.4")
     assert not endpoint["allowedIPAddresses"].has("5.6.7.8")
     assert endpoint["rateLimiting"]["maxRequests"] == 10
+
+
+def test_config_from_older_version_without_request_count_exclusions():
+    data = full_config().to_dict()
+    del data["request_count_exclusions_exact"]
+    del data["request_count_exclusions_suffix"]
+
+    config = ServiceConfig.from_dict(json.loads(json.dumps(data)))
+
+    assert config.blocked_uids == {"blocked-user"}
+    assert config.should_count_request(generate_context(route="/api/health"))
