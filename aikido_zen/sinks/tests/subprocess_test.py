@@ -276,23 +276,14 @@ def payload_in_request(monkeypatch):
         (b"echo a ; echo pwned", True),
         ([b"echo a ; echo pwned"], True),
         (["sh", "-c", "echo a ; echo pwned"], False),
-        (["/bin/bash", "-c", "echo a ; echo pwned"], False),
         ([b"sh", b"-c", b"echo a ; echo pwned"], False),
         (["bash", "-ec", "echo a ; echo pwned"], False),
         (["bash", "-ce", "echo a ; echo pwned"], False),
-        (["bash", "-o", "pipefail", "-c", "echo a ; echo pwned"], False),
+        (["bash", "--login", "-c", "echo a ; echo pwned"], False),
+        (["bash", "-euo", "pipefail", "-c", "echo a ; echo pwned"], False),
+        (["bash", "-O", "extglob", "-c", "echo a ; echo pwned"], False),
         (["/opt/homebrew/bin/bash", "-c", "echo a ; echo pwned"], False),
-    ],
-    ids=[
-        "bytes",
-        "list_with_bytes",
-        "sh_by_name",
-        "bash_by_path",
-        "bytes_sh_by_name",
-        "bash_with_options",
-        "c_before_other_options",
-        "option_before_c",
-        "shell_in_other_folder",
+        (["bash", "-c", "-e", "echo a ; echo pwned"], False),
     ],
 )
 def test_shell_injection_is_blocked(payload_in_request, command, shell):
@@ -306,12 +297,13 @@ def test_shell_injection_is_blocked(payload_in_request, command, shell):
     "command",
     [
         ["echo", "a ; echo pwned"],
-        ["sh", "/dev/null", "a ; echo pwned"],
+        ["bash", "--norc", "-s", "a ; echo pwned"],
         ["sh", "-c", 'echo "$1"', "sh", "a ; echo pwned"],
+        ["sh", "/dev/null", "-classpath", "a ; echo pwned"],
     ],
-    ids=["no_shell", "script_argument", "shell_parameter"],
 )
 def test_input_passed_as_an_argument_is_not_blocked(payload_in_request, command):
     import subprocess
 
-    assert subprocess.run(command, capture_output=True).returncode == 0
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True)
+    assert result.returncode == 0

@@ -23,11 +23,15 @@ def shell_command(shell_arguments):
         return None
     if os.path.basename(os.fsdecode(shell_arguments[0])) not in ("sh", "bash", "zsh"):
         return None
-    # The shell runs only the argument after -c as code. Later ones become $0, $1, ...
-    for option, command in zip(shell_arguments[1:], shell_arguments[2:]):
-        option = os.fsdecode(option)
-        if option.startswith("-") and not option.startswith("--") and "c" in option:
-            return os.fsdecode(command)
+    arguments = [os.fsdecode(argument) for argument in shell_arguments]
+    has_c_option = False
+    for previous, argument in zip(arguments, arguments[1:]):
+        if argument.startswith("-"):
+            if "c" in argument and not argument.startswith("--"):
+                has_c_option = True
+        # In -o pipefail, pipefail is the value of -o and not the command.
+        elif not previous.endswith(("o", "O")):
+            return argument if has_c_option else None
     return None
 
 

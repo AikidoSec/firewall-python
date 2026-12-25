@@ -13,15 +13,15 @@ from aikido_zen.sinks import patch_function, before, on_import
 @before
 def _system(func, instance, args, kwargs):
     command = get_argument(args, kwargs, 0, "command")
-    if isinstance(command, bytes):
-        command = os.fsdecode(command)
-    if not isinstance(command, str):
+    if not isinstance(command, (str, bytes)):
         return
 
     op = "os.system"
     register_call(op, "exec_op")
 
-    vulns.run_vulnerability_scan(kind="shell_injection", op=op, args=(command,))
+    vulns.run_vulnerability_scan(
+        kind="shell_injection", op=op, args=(os.fsdecode(command),)
+    )
 
 
 @on_import("os")
