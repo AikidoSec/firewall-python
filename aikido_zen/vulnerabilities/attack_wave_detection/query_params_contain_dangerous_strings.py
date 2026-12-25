@@ -25,12 +25,11 @@ keywords = {
 
 def query_params_contain_dangerous_strings(context: Context) -> bool:
     """
-    Check the query for some common SQL or path traversal patterns.
+    Check the query and the path for some common SQL or path traversal patterns.
     """
-    if not context.query:
-        return False
+    path = (context.url or "").partition("://")[2].partition("/")[2]
 
-    for s in extract_strings_from_user_input_cached(context.query, "query"):
+    for s in [path, *extract_strings_from_user_input_cached(context.query, "query")]:
         # skipping strings that don't match the length, we chose to start with 5 since the
         # smaller inputs like `../` and `MD5(` are usually followed with more data.
         if len(s) < 5 or len(s) > 1000:
