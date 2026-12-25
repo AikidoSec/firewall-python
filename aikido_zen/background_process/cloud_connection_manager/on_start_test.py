@@ -31,6 +31,18 @@ def test_on_start_sets_the_time(mock_connection_manager):
     assert mock_connection_manager.report_api_event.call_args[0][0]["time"] == 111
 
 
+def test_on_start_sends_the_supported_features(mock_connection_manager):
+    on_start(mock_connection_manager)
+
+    event = mock_connection_manager.report_api_event.call_args[0][0]
+    assert event["supportedFeatures"] == [
+        "sidequest",
+        "request_count_exclusions",
+        "rate_limit_user_exclusions",
+        "packages",
+    ]
+
+
 def test_on_start_success(mock_connection_manager, caplog):
     """Test that the API call is made successfully and the service config is updated."""
     on_start(mock_connection_manager)
