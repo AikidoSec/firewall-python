@@ -564,3 +564,24 @@ def test_import_list_adds_cache_tokens(stats):
             },
         }
     ]
+
+
+def test_ignores_a_model_name_over_the_maximum_length(stats):
+    stats.on_ai_call("https://api.openai.com", "x" * 255, 100, 50)
+    stats.on_ai_call("https://api.openai.com", "y" * 256, 100, 50)
+
+    assert [entry["model"] for entry in stats.get_stats()] == ["x" * 255]
+
+
+def test_import_list_keeps_at_most_500_models(stats):
+    for i in range(500):
+        stats.on_ai_call("https://api.openai.com", f"model-{i}", 100, 50)
+    worker_stats = AIStatistics()
+    worker_stats.on_ai_call("https://api.openai.com", "new-model", 100, 50)
+    worker_stats.on_ai_call("https://api.openai.com", "model-0", 100, 50)
+
+    stats.import_list(worker_stats.get_stats())
+
+    result = stats.get_stats()
+    assert len(result) == 500
+    assert result[0]["calls"] == 2

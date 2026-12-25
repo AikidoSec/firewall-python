@@ -1,5 +1,9 @@
 import copy
 
+# Model names come from the response, so cap them at the server's heartbeat limits.
+MAX_MODEL_NAME_LENGTH = 255
+MAX_MODELS = 500
+
 
 class AIStatistics:
     def __init__(self):
@@ -9,6 +13,8 @@ class AIStatistics:
         key = get_provider_key(provider, model)
 
         if key not in self.calls:
+            if len(model) > MAX_MODEL_NAME_LENGTH or len(self.calls) >= MAX_MODELS:
+                return None
             self.calls[key] = {
                 "provider": provider,
                 "model": model,
@@ -31,6 +37,8 @@ class AIStatistics:
             return
 
         provider_stats = self.ensure_provider_stats(provider, model)
+        if provider_stats is None:
+            return
         provider_stats["calls"] += 1
         provider_stats["tokens"]["input"] += input_tokens
         provider_stats["tokens"]["output"] += output_tokens
@@ -46,6 +54,8 @@ class AIStatistics:
             existing_entry = self.ensure_provider_stats(
                 new_entry["provider"], new_entry["model"]
             )
+            if existing_entry is None:
+                continue
             existing_entry["calls"] += new_entry["calls"]
             existing_entry["tokens"]["input"] += new_entry["tokens"]["input"]
             existing_entry["tokens"]["output"] += new_entry["tokens"]["output"]
