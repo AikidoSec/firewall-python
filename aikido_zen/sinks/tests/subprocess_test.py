@@ -284,6 +284,8 @@ def payload_in_request(monkeypatch):
         (["bash", "-O", "extglob", "-c", "echo a ; echo pwned"], False),
         (["/opt/homebrew/bin/bash", "-c", "echo a ; echo pwned"], False),
         (["bash", "-c", "-e", "echo a ; echo pwned"], False),
+        (["sh", "-c", "--", "-x ; echo pwned"], False),
+        (["sh", "-c", "-", "-x ; echo pwned"], False),
     ],
 )
 def test_shell_injection_is_blocked(payload_in_request, command, shell):

@@ -26,7 +26,7 @@ def shell_command(shell_arguments):
     arguments = [os.fsdecode(argument) for argument in shell_arguments]
     has_c_option = False
     for previous, argument in zip(arguments, arguments[1:]):
-        if argument.startswith("-"):
+        if argument.startswith("-") and previous not in ("-", "--"):
             if "c" in argument and not argument.startswith("--"):
                 has_c_option = True
         # In -o pipefail, pipefail is the value of -o and not the command.
