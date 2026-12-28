@@ -29,6 +29,9 @@ def is_trusted_hostname(hostname):
     """
     If the hostname is a trusted host (like metadata.goog), there was no spoofing of hostnames, so it's not an attack
     """
+    hostname = hostname.lower()
+    if hostname.endswith("."):
+        hostname = hostname[:-1]
     return hostname in trusted_hosts
 
 

@@ -18,9 +18,25 @@ def test_is_imds_ip_address_ipv6_mapped():
 
 
 # --- Tests ---
-def test_trusted_hostname_returns_none():
-    """Test that trusted hostnames always return None."""
-    assert resolves_to_imds_ip(["1.1.1.1"], "metadata.google.internal") is None
+@pytest.mark.parametrize(
+    "hostname",
+    [
+        "metadata.google.internal",
+        "metadata.google.internal.",
+        "METADATA.GOOGLE.INTERNAL",
+        "metadata.goog",
+        "Metadata.Goog.",
+    ],
+)
+def test_trusted_hostname_returns_none(hostname):
+    assert resolves_to_imds_ip(["169.254.169.254"], hostname) is None
+
+
+@pytest.mark.parametrize(
+    "hostname", ["metadata.goog..", "evil.metadata.goog", "metadata.goog.evil.com"]
+)
+def test_similar_hostname_returns_ip(hostname):
+    assert resolves_to_imds_ip(["169.254.169.254"], hostname) == "169.254.169.254"
 
 
 def test_aws_imds_ipv4_present_returns_ip():
