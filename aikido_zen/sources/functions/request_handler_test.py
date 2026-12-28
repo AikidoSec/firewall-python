@@ -106,32 +106,32 @@ def test_post_response_no_context(mock_get_ipc):
     ipc.send_message.assert_not_called()
 
 
-def test_bypassed_ip_no_stats_in_init():
+@pytest.mark.parametrize(
+    "status_code, method, route, counted",
+    [
+        (200, "GET", "/api/pets", 1),
+        (302, "GET", "/api/pets", 1),
+        (403, "GET", "/api/pets", 0),
+        (404, "GET", "/api/pets", 0),
+        (500, "GET", "/api/pets", 0),
+        (200, "OPTIONS", "/api/pets", 0),
+        (200, "HEAD", "/api/pets", 0),
+        (200, "GET", "/static/app.css", 0),
+    ],
+)
+@pytest.mark.parametrize("discover_route", [False, True])
+def test_only_useful_requests_are_counted(
+    status_code, method, route, counted, discover_route
+):
+    set_context("1.2.3.4", route=route, method=method)
+
+    request_handler(
+        "post_response", status_code=status_code, discover_route=discover_route
+    )
+
     cache = get_cache()
-    cache.config.set_bypassed_ips(["1.2.3.4"])
-    cache.stats.clear()
-
-    context = MagicMock()
-    context.remote_address = "1.2.3.4"
-    context.route = "/"
-    with patch("aikido_zen.context.get_current_context", return_value=context):
-        request_handler("init")
-
-    assert cache.stats.get_record()["requests"]["total"] == 0
-
-
-def test_non_bypassed_ip_increments_stats_in_init():
-    cache = get_cache()
-    cache.config.set_bypassed_ips([])
-    cache.stats.clear()
-
-    context = MagicMock()
-    context.remote_address = "1.2.3.4"
-    context.route = "/"
-    with patch("aikido_zen.context.get_current_context", return_value=context):
-        request_handler("init")
-
-    assert cache.stats.get_record()["requests"]["total"] == 1
+    assert cache.stats.total_hits == counted
+    assert len(cache.routes.routes) == (counted if discover_route else 0)
 
 
 def test_excluded_route_is_not_counted_but_is_discovered():
@@ -142,7 +142,6 @@ def test_excluded_route_is_not_counted_but_is_discovered():
 
     for route in ["/api/create", "/api/v1/health", "/api/pets"]:
         set_context("1.2.3.4", route=route)
-        request_handler("init")
         request_handler("post_response", status_code=200)
 
     assert cache.stats.get_record()["requests"]["total"] == 1
@@ -153,7 +152,7 @@ def test_excluded_route_is_not_counted_but_is_discovered():
     }
 
 
-def test_bypassed_ip_no_route_tracking_in_post_response(mock_context):
+def test_bypassed_ip_is_not_counted_or_tracked_in_post_response(mock_context):
     cache = get_cache()
     cache.config.set_bypassed_ips(["5.6.7.8"])
     mock_context.remote_address = "5.6.7.8"
@@ -161,17 +160,18 @@ def test_bypassed_ip_no_route_tracking_in_post_response(mock_context):
     with patch("aikido_zen.context.get_current_context", return_value=mock_context):
         request_handler("post_response", status_code=200)
 
+    assert cache.stats.total_hits == 0
     assert cache.routes.routes == {}
 
 
 # Test firewall lists
-def set_context(remote_address, user_agent="", route="/posts/:number"):
+def set_context(remote_address, user_agent="", route="/posts/:number", method="POST"):
     headers = Headers()
     headers.store_header("USER_AGENT", user_agent)
     Context(
         context_obj={
             "remote_address": remote_address,
-            "method": "POST",
+            "method": method,
             "url": "http://localhost:4000",
             "query": {"abc": "def"},
             "headers": headers,

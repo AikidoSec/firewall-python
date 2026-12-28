@@ -119,11 +119,10 @@ def test_flask_all_3_func_with_view_args_and_invalid_json_body():
             "CONTENT_TYPE": ["application/json"],
         }
         calls = mock_request_handler.call_args_list
-        assert len(calls) == 3
+        assert len(calls) == 2
         assert calls[0][1]["stage"] == "pre_response"
-        assert calls[1][1]["stage"] == "init"
-        assert calls[2][1]["stage"] == "post_response"
-        assert calls[2][1]["status_code"] == 200
+        assert calls[1][1]["stage"] == "post_response"
+        assert calls[1][1]["status_code"] == 200
 
         assert context.route_params["user"] == "JohnDoe"
         assert context.route_params["age"] == "30"
@@ -158,11 +157,10 @@ def test_flask_all_3_func_with_malformed_cookie():
         assert context.cookies == {"\u0000" * 10: ""}
 
         calls = mock_request_handler.call_args_list
-        assert len(calls) == 3
+        assert len(calls) == 2
         assert calls[0][1]["stage"] == "pre_response"
-        assert calls[1][1]["stage"] == "init"
-        assert calls[2][1]["stage"] == "post_response"
-        assert calls[2][1]["status_code"] == 404
+        assert calls[1][1]["stage"] == "post_response"
+        assert calls[1][1]["status_code"] == 404
 
 
 def test_flask_all_3_func_with_invalid_body():
@@ -198,11 +196,10 @@ def test_flask_all_3_func_with_invalid_body():
             "CONTENT_TYPE": ["application/json"],
         }
         calls = mock_request_handler.call_args_list
-        assert len(calls) == 3
+        assert len(calls) == 2
         assert calls[0][1]["stage"] == "pre_response"
-        assert calls[1][1]["stage"] == "init"
-        assert calls[2][1]["stage"] == "post_response"
-        assert calls[2][1]["status_code"] == 404
+        assert calls[1][1]["stage"] == "post_response"
+        assert calls[1][1]["status_code"] == 404
 
 
 def test_flask_all_3_func():
@@ -236,11 +233,10 @@ def test_flask_all_3_func():
             "CONTENT_TYPE": ["application/x-www-form-urlencoded"],
         }
         calls = mock_request_handler.call_args_list
-        assert len(calls) == 3
+        assert len(calls) == 2
         assert calls[0][1]["stage"] == "pre_response"
-        assert calls[1][1]["stage"] == "init"
-        assert calls[2][1]["stage"] == "post_response"
-        assert calls[2][1]["status_code"] == 404
+        assert calls[1][1]["stage"] == "post_response"
+        assert calls[1][1]["status_code"] == 404
 
 
 def test_startup_flask():
@@ -1180,11 +1176,13 @@ def test_copied_context_before_flask_dispatch_keeps_its_data(body_app, monkeypat
 
     copies = []
 
-    def record_init(stage, **kwargs):
-        if stage == "init" and not copies:
+    def copy_first_context(stage, **kwargs):
+        if stage == "pre_response" and not copies:
             copies.append(copy_context())
 
-    monkeypatch.setattr(aikido_zen.sources.flask.funcs, "request_handler", record_init)
+    monkeypatch.setattr(
+        aikido_zen.sources.flask.funcs, "request_handler", copy_first_context
+    )
 
     @body_app.post("/body")
     def view():

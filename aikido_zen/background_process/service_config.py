@@ -140,22 +140,21 @@ class ServiceConfig:
 
     def update_request_count_exclusions(self, exclusions):
         """Replaces the routes that aren't counted in the total request count"""
-        self.request_count_exclusions_exact = set(exclusions.get("exact") or [])
+        exact = exclusions.get("exact")
+        suffix = exclusions.get("suffix")
+        self.request_count_exclusions_exact = (
+            set(exact) if isinstance(exact, list) else set()
+        )
         # An empty suffix would match every route.
-        self.request_count_exclusions_suffix = tuple(
-            suffix for suffix in exclusions.get("suffix") or [] if suffix
+        self.request_count_exclusions_suffix = (
+            tuple(filter(None, suffix)) if isinstance(suffix, list) else ()
         )
 
-    def should_count_request(self, context):
-        """Checks if the request counts in the total: bypassed IPs and excluded routes don't"""
-        if self.bypassed_ips.has(context.remote_address):
-            return False
-        route = context.route
-        if not route:
-            return True
-        if route in self.request_count_exclusions_exact:
-            return False
-        return not route.endswith(self.request_count_exclusions_suffix)
+    def is_excluded_from_request_count(self, route):
+        """Checks if the route isn't counted in the total request count"""
+        return route in self.request_count_exclusions_exact or route.endswith(
+            self.request_count_exclusions_suffix
+        )
 
     def update_enabled_features(self, features):
         """Sets the server-provided feature flags"""

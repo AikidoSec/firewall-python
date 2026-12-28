@@ -1,6 +1,6 @@
 """
 Starlette wrapping is subdivided in two parts :
-- starlette.applications : Wraps __call__ on Starlette class to run "init" stage,
+- starlette.applications : Wraps __call__ on Starlette class to run
     pre_response code for every request and post_response code for every response.
 - starlette.routing : request_response function : Read the body before the route runs.
 

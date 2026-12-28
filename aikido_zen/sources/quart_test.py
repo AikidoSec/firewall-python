@@ -10,7 +10,7 @@ from aikido_zen.thread.thread_cache import get_cache
 from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
     context_contains_sql_injection,
 )
-from .quart import _call, _handle_request_before
+from .quart import _call, _handle_request_after, _handle_request_before
 
 
 @pytest.fixture(autouse=True)
@@ -155,4 +155,14 @@ async def test_sidequest_form_miss_leaves_the_whole_body_for_quart(sidequest):
 
     assert received == [{"type": "http.request", "body": body, "more_body": False}]
     assert len(lookups) == 2
-    assert get_cache().stats.total_hits == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code, counted", [(200, 1), (404, 0)])
+async def test_request_is_counted_after_the_response(sidequest, status_code, counted):
+    test_utils.generate_and_set_context(route="/create")
+    handle_request = AsyncMock(return_value=MagicMock(status_code=status_code))
+
+    await _handle_request_after(handle_request, None, (), {})
+
+    assert get_cache().stats.total_hits == counted

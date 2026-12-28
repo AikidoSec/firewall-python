@@ -2,7 +2,6 @@ import json
 
 import pytest
 from .service_config import ServiceConfig
-from aikido_zen.test_utils.context_utils import generate_context
 from aikido_zen.helpers.ip_matcher import IPMatcher
 from aikido_zen.sources.functions.ip_allowed_to_access_route import (
     ip_allowed_to_access_route,
@@ -404,33 +403,30 @@ def test_excluded_user_ids_from_rate_limiting():
 
 
 @pytest.mark.parametrize(
-    "ip, route, counted",
+    "route, excluded",
     [
-        ("1.1.1.1", "/api/create", False),
-        ("1.1.1.1", "/api/create/:number", True),
-        ("1.1.1.1", "/health", False),
-        ("1.1.1.1", "/api/v1/health", False),
-        ("1.1.1.1", "/healthz", True),
-        ("1.1.1.1", "/", True),
-        ("1.1.1.1", None, True),
-        ("10.1.2.3", "/", False),
+        ("/api/create", True),
+        ("/api/create/:number", False),
+        ("/health", True),
+        ("/api/v1/health", True),
+        ("/healthz", False),
+        ("/", False),
     ],
 )
-def test_should_count_request(ip, route, counted):
+def test_is_excluded_from_request_count(route, excluded):
     config = ServiceConfig(
         endpoints=[],
         last_updated_at=0,
         blocked_uids=set(),
-        bypassed_ips=["10.0.0.0/8"],
+        bypassed_ips=[],
         received_any_stats=False,
     )
+    assert not config.is_excluded_from_request_count(route)
+
     config.update_request_count_exclusions(
         {"exact": ["/api/create"], "suffix": ["", "/health"]}
     )
-    context = generate_context(ip=ip)
-    context.route = route
-
-    assert config.should_count_request(context) is counted
+    assert config.is_excluded_from_request_count(route) is excluded
 
 
 def test_request_count_exclusions_are_replaced():
@@ -446,12 +442,22 @@ def test_request_count_exclusions_are_replaced():
     )
 
     config.update_request_count_exclusions({"suffix": ["/readyz"]})
-    assert config.should_count_request(generate_context(route="/api/create"))
-    assert config.should_count_request(generate_context(route="/health"))
-    assert not config.should_count_request(generate_context(route="/readyz"))
+    assert not config.is_excluded_from_request_count("/api/create")
+    assert not config.is_excluded_from_request_count("/health")
+    assert config.is_excluded_from_request_count("/readyz")
 
     config.update_request_count_exclusions({"exact": None, "suffix": None})
-    assert config.should_count_request(generate_context(route="/readyz"))
+    assert not config.is_excluded_from_request_count("/readyz")
+
+
+@pytest.mark.parametrize("value", [5, True, "/health", {"/health": 1}])
+def test_request_count_exclusions_that_are_not_lists_are_ignored(value):
+    config = full_config()
+
+    config.update_request_count_exclusions({"exact": value, "suffix": value})
+
+    assert not config.is_excluded_from_request_count("/health")
+    assert not config.is_excluded_from_request_count("/api/h")
 
 
 def full_config():
@@ -508,9 +514,9 @@ def test_config_rebuilt_from_json_matches_the_original():
     assert not copy.is_bypassed_ip("1.2.3.4")
     assert copy.blocked_uids == {"blocked-user"}
     assert copy.is_user_excluded_from_rate_limiting("excluded-user")
-    assert not copy.should_count_request(generate_context(route="/ping"))
-    assert not copy.should_count_request(generate_context(route="/api/health"))
-    assert copy.should_count_request(generate_context(route="/admin"))
+    assert copy.is_excluded_from_request_count("/ping")
+    assert copy.is_excluded_from_request_count("/api/health")
+    assert not copy.is_excluded_from_request_count("/admin")
     assert copy.is_feature_enabled("realtime_updates")
     assert copy.should_block_outgoing_request("other.example.com")
     assert not copy.should_block_outgoing_request("api.example.com")
@@ -530,4 +536,4 @@ def test_config_from_older_version_without_request_count_exclusions():
     config = ServiceConfig.from_dict(json.loads(json.dumps(data)))
 
     assert config.blocked_uids == {"blocked-user"}
-    assert config.should_count_request(generate_context(route="/api/health"))
+    assert not config.is_excluded_from_request_count("/api/health")
