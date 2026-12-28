@@ -165,7 +165,6 @@ def test_cache_ipc_with_endpoints():
         assert thread_cache.stats.rate_limited_hits == 1
         assert thread_cache.stats.total_hits == 1
 
-        thread_cache.config.update_request_count_exclusions({"exact": ["/posts/:id"]})
         mock_ipc.send_message.return_value = {
             "success": True,
             "data": {"block": True, "trigger": "my_trigger", "retry_after_seconds": 7},
@@ -178,4 +177,9 @@ def test_cache_ipc_with_endpoints():
             "retry_after_seconds": 7,
         }
         assert thread_cache.stats.rate_limited_hits == 2
+        assert thread_cache.stats.total_hits == 1
+
+        test_utils.generate_and_set_context(route="/posts/:id")
+        thread_cache.config.update_request_count_exclusions({"exact": ["/posts/:id"]})
+        assert should_block_request()["type"] == "ratelimited"
         assert thread_cache.stats.total_hits == 1

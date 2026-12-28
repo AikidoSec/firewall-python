@@ -111,7 +111,7 @@ def post_response(status_code, discover_route=True):
     # Check if the current route is useful for the request count and API discovery
     if not is_useful_route(status_code, context.route, context.method):
         return
-    cache.count_request(context.route)
+    cache.count_request(context)
     if discover_route:
         cache.routes.increment_route(route_metadata)
 

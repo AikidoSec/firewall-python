@@ -34,10 +34,12 @@ class ThreadCache:
         """Checks the given IP against the list of bypassed ips"""
         return self.config.is_bypassed_ip(ip)
 
-    def count_request(self, route):
-        """Counts the request in the total, unless its route is excluded"""
-        if not self.config.is_excluded_from_request_count(route):
-            self.stats.increment_total_hits()
+    def count_request(self, context):
+        """Counts the request once in the total, unless its route is excluded"""
+        if context.counted or self.config.is_excluded_from_request_count(context.route):
+            return
+        context.counted = True
+        self.stats.increment_total_hits()
 
     def is_user_blocked(self, user_id):
         """Checks if the user id is blocked"""
