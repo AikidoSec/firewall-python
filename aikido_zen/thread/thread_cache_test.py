@@ -411,7 +411,6 @@ def test_empty_batch_skips_ipc_even_with_known_routes(sync):
 def test_flush_batches_requests_and_skips_the_next_idle_interval(sync):
     cache, manager, ipc, _, _ = sync
     for _ in range(20):
-        cache.stats.increment_total_hits()
         post_response(200)
     ipc.send_message.assert_not_called()
     cache.flush()
@@ -513,14 +512,12 @@ def test_sync_counts_each_request_once(
     cache, manager, ipc, _, context = sync
     manager.conf.last_updated_at = 1 if config_loaded else -1
     deliver = ipc.send_message.side_effect
-    cache.stats.increment_total_hits()
     post_response(200)
 
     def first_sync(message):
         response = {"success": False} if first_sync_fails else deliver(message)
         if concurrent_path:
             context.route, context.body = concurrent_path, {"during": "sync"}
-            cache.stats.increment_total_hits()
             post_response(200)
         return response
 

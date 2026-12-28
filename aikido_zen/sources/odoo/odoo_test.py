@@ -579,7 +579,6 @@ def test_post_response_gets_the_status_odoo_sent(
     assert list(application(dict(ENVIRON), lambda *args: None)) == [b"ok"]
     assert stages == [
         {"stage": "pre_response"},
-        {"stage": "init"},
         {"stage": "post_response", "status_code": status_code},
     ]
 

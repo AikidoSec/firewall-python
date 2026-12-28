@@ -20,11 +20,6 @@ outer_request_state = contextvars.ContextVar("outer_request_state", default=None
 def request_handler(stage, status_code=0, discover_route=True):
     """This will check for rate limiting, Allowed IP's, useful routes, etc."""
     try:
-        if stage == "init":
-            cache = get_cache()
-            context = ctx.get_current_context()
-            if context and cache.config.should_count_request(context):
-                cache.stats.increment_total_hits()
         if stage == "pre_response":
             return pre_response()
         if stage == "post_response":
@@ -113,13 +108,11 @@ def post_response(status_code, discover_route=True):
         if ipc and event:
             ipc.send_message_async(put_event.generate(event))
 
-    # Check if the current route is useful for API discovery
-    is_curr_route_useful = discover_route and is_useful_route(
-        status_code,
-        context.route,
-        context.method,
-    )
-    if is_curr_route_useful:
+    # Check if the current route is useful for the request count and API discovery
+    if not is_useful_route(status_code, context.route, context.method):
+        return
+    cache.count_request(context.route)
+    if discover_route:
         cache.routes.increment_route(route_metadata)
 
         # api spec generation

@@ -61,6 +61,7 @@ def should_block_request():
             )
             if ratelimit_res["success"] and ratelimit_res["data"]["block"]:
                 cache.stats.on_rate_limit()
+                cache.count_request(context.route)
                 return {
                     "block": True,
                     "type": "ratelimited",
