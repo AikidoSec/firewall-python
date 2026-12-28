@@ -35,7 +35,6 @@ class ThreadCache:
         return self.config.is_bypassed_ip(ip)
 
     def count_request(self, context):
-        """Counts the request once in the total, unless its route is excluded"""
         if context.counted or self.config.is_excluded_from_request_count(context.route):
             return
         context.counted = True
