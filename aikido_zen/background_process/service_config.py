@@ -145,9 +145,11 @@ class ServiceConfig:
         self.request_count_exclusions_exact = (
             set(exact) if isinstance(exact, list) else set()
         )
+        if not isinstance(suffix, list):
+            suffix = []
         # An empty suffix would match every route.
-        self.request_count_exclusions_suffix = (
-            tuple(filter(None, suffix)) if isinstance(suffix, list) else ()
+        self.request_count_exclusions_suffix = tuple(
+            s for s in suffix if isinstance(s, str) and s
         )
 
     def is_excluded_from_request_count(self, route):
