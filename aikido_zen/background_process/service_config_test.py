@@ -436,6 +436,13 @@ def test_request_count_exclusions_are_replaced(service_config):
     assert not service_config.is_excluded_from_request_count("/readyz")
 
 
+def test_request_count_suffixes_that_are_not_strings_are_ignored(service_config):
+    service_config.update_request_count_exclusions({"suffix": [123, None, "/health"]})
+
+    assert service_config.is_excluded_from_request_count("/api/health")
+    assert not service_config.is_excluded_from_request_count("/api/users")
+
+
 @pytest.mark.parametrize("value", [5, True, "/health", {"/health": 1}])
 def test_request_count_exclusions_that_are_not_lists_are_ignored(value):
     config = full_config()
