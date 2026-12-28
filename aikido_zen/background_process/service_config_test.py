@@ -413,41 +413,27 @@ def test_excluded_user_ids_from_rate_limiting():
         ("/", False),
     ],
 )
-def test_is_excluded_from_request_count(route, excluded):
-    config = ServiceConfig(
-        endpoints=[],
-        last_updated_at=0,
-        blocked_uids=set(),
-        bypassed_ips=[],
-        received_any_stats=False,
-    )
-    assert not config.is_excluded_from_request_count(route)
+def test_is_excluded_from_request_count(service_config, route, excluded):
+    assert not service_config.is_excluded_from_request_count(route)
 
-    config.update_request_count_exclusions(
+    service_config.update_request_count_exclusions(
         {"exact": ["/api/create"], "suffix": ["", "/health"]}
     )
-    assert config.is_excluded_from_request_count(route) is excluded
+    assert service_config.is_excluded_from_request_count(route) is excluded
 
 
-def test_request_count_exclusions_are_replaced():
-    config = ServiceConfig(
-        endpoints=[],
-        last_updated_at=0,
-        blocked_uids=set(),
-        bypassed_ips=[],
-        received_any_stats=False,
-    )
-    config.update_request_count_exclusions(
+def test_request_count_exclusions_are_replaced(service_config):
+    service_config.update_request_count_exclusions(
         {"exact": ["/api/create"], "suffix": ["/health"]}
     )
 
-    config.update_request_count_exclusions({"suffix": ["/readyz"]})
-    assert not config.is_excluded_from_request_count("/api/create")
-    assert not config.is_excluded_from_request_count("/health")
-    assert config.is_excluded_from_request_count("/readyz")
+    service_config.update_request_count_exclusions({"suffix": ["/readyz"]})
+    assert not service_config.is_excluded_from_request_count("/api/create")
+    assert not service_config.is_excluded_from_request_count("/health")
+    assert service_config.is_excluded_from_request_count("/readyz")
 
-    config.update_request_count_exclusions({"exact": None, "suffix": None})
-    assert not config.is_excluded_from_request_count("/readyz")
+    service_config.update_request_count_exclusions({"exact": None, "suffix": None})
+    assert not service_config.is_excluded_from_request_count("/readyz")
 
 
 @pytest.mark.parametrize("value", [5, True, "/health", {"/health": 1}])

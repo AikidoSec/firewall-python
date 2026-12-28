@@ -23,6 +23,7 @@ from django.http import (
     FileResponse,
     HttpRequest,
     HttpResponse,
+    HttpResponseRedirect,
     JsonResponse,
     StreamingHttpResponse,
 )
@@ -374,9 +375,25 @@ def test_rate_limit_checks_the_ip_an_earlier_middleware_set(monkeypatch):
     assert [decision["remote_address"] for decision in decisions] == ["10.1.1.1"]
 
 
-@pytest.mark.parametrize("block, status", [(True, 429), (False, 200)])
+def redirect_rate_limited_requests(get_response):
+    def middleware(request):
+        response = get_response(request)
+        return HttpResponseRedirect("/") if response.status_code == 429 else response
+
+    return middleware
+
+
+@pytest.mark.parametrize("asgi", [False, True], ids=["wsgi", "asgi"])
+@pytest.mark.parametrize(
+    "block, outer_middleware, status",
+    [
+        (True, [], 429),
+        (True, [f"{__name__}.redirect_rate_limited_requests"], 302),
+        (False, [], 200),
+    ],
+)
 def test_request_is_counted_once_when_the_aikido_middleware_blocks_it_or_not(
-    block, status, monkeypatch
+    asgi, block, outer_middleware, status, monkeypatch
 ):
     endpoint = {"method": "GET", "route": "/free", "rateLimiting": {"enabled": True}}
     monkeypatch.setattr(get_cache().config, "endpoints", [endpoint])
@@ -390,8 +407,13 @@ def test_request_is_counted_once_when_the_aikido_middleware_blocks_it_or_not(
             return {"success": False}
 
     monkeypatch.setattr(IPCClient, "get", staticmethod(LocalIPC))
-    with override_settings(MIDDLEWARE=["aikido_zen.middleware.AikidoDjangoMiddleware"]):
-        assert Client().get("/free").status_code == status
+    with override_settings(
+        MIDDLEWARE=[
+            *outer_middleware,
+            "aikido_zen.middleware.AikidoDjangoMiddleware",
+        ]
+    ):
+        assert send(asgi)[0] == status
     assert get_cache().stats.total_hits == 1
 
 
