@@ -1,4 +1,5 @@
 import pytest
+from aikido_zen.context import Context as RequestContext
 from .get_api_info import get_api_info
 from ..helpers.headers import Headers
 
@@ -196,3 +197,10 @@ def test_auth_get_api_info(monkeypatch):
         },
         "auth": [{"scheme": "bearer", "type": "http"}],
     }
+
+
+def test_get_api_info_does_not_decode_an_undecoded_body():
+    context = RequestContext({"headers": Headers(), "query": {}, "xml": {}})
+    context.set_body(b"\x00binary upload")
+    assert get_api_info(context) == {}
+    assert "body" not in vars(context)

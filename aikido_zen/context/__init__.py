@@ -136,6 +136,11 @@ class Context:
                     return
             except (JSONDecodeError, ValueError, RecursionError):
                 pass
+            # Decoding a large binary body is slow, so a body that can't be JSON waits until it is read.
+            if not self.body.lstrip().startswith((b"{", b"[", b'"')):
+                self.undecoded_body = self.body
+                del self.body
+                return
             # Use errors="replace" so invalid bytes become � instead of raising.
             # A strict decode would let attackers bypass detection by prepending a
             # single invalid byte to any payload.
@@ -147,6 +152,13 @@ class Context:
             parsed_body = json.loads(self.body)
             if parsed_body:
                 self.body = parsed_body
+
+    def __getattr__(self, name):
+        if name != "body":
+            raise AttributeError(name)
+        body = self.undecoded_body.decode("utf-8", errors="replace")
+        # Another thread can set the parsed form during the decode, so don't overwrite it.
+        return self.__dict__.setdefault("body", body)
 
     def get_route_metadata(self):
         """Returns a route_metadata object"""

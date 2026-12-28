@@ -22,7 +22,8 @@ def get_api_info(context):
 
 def get_body_info(context):
     """Returns type, schema dict with body info for the given context"""
-    data = context.body
+    # A body that isn't decoded yet is never a dict, so don't decode it for this.
+    data = vars(context).get("body")
     if not data or not isinstance(data, dict):
         data = context.xml
     if not data or not isinstance(data, dict):

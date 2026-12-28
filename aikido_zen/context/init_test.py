@@ -2,6 +2,9 @@ import pytest
 import pickle
 import json
 from aikido_zen.context import Context, get_current_context, current_context
+from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
+    context_contains_sql_injection,
+)
 
 LEVELS_TOO_DEEP_TO_PARSE = 1_000_000
 
@@ -345,3 +348,47 @@ def test_set_bytes_with_json_prefix_too_deep_to_parse(opening):
     context = Context(req=basic_wsgi_req, body=body, source="flask")
     assert isinstance(context.body, str)
     assert context.body.endswith("1' OR 1=1 -- ")
+
+
+def test_raw_body_is_only_decoded_when_it_is_read():
+    context = Context(req=basic_wsgi_req, source="flask")
+    context.set_body(b"\x00\xffbinary")
+    assert "body" not in vars(context)
+    assert context.body == "\x00\ufffdbinary"
+    assert vars(context)["body"] == "\x00\ufffdbinary"
+
+
+@pytest.mark.parametrize(
+    "body, parsed",
+    [
+        ('{"a": [1]}'.encode("utf-16"), {"a": [1]}),
+        (b' {"a": "\xff"}', {"a": "\ufffd"}),
+        (b'["\xff"]', ["\ufffd"]),
+        (b'"\xff\\u0027"', "\ufffd'"),
+    ],
+)
+def test_json_body_is_parsed_when_it_is_set(body, parsed):
+    context = Context(req=basic_wsgi_req, source="flask")
+    context.set_body(body)
+    assert vars(context)["body"] == parsed
+
+
+def test_body_set_during_the_decode_is_kept():
+    context = Context(req=basic_wsgi_req, source="flask")
+    context.set_body(b"name=x")
+
+    class BodyReplacedDuringDecode(bytes):
+        def decode(self, *args, **kwargs):
+            context.set_body({"name": "x"})
+            return super().decode(*args, **kwargs)
+
+    context.undecoded_body = BodyReplacedDuringDecode(b"name=x")
+    assert context.body == {"name": "x"}
+
+
+def test_sql_injection_in_an_undecoded_body_is_detected():
+    context = Context(req=basic_wsgi_req, source="flask")
+    context.set_body(b"\xff' OR 1=1 -- ")
+    sql = "SELECT * FROM users WHERE id = '\ufffd' OR 1=1 -- '"
+    result = context_contains_sql_injection(sql, "test", context, "mysql")
+    assert result["source"] == "body"
