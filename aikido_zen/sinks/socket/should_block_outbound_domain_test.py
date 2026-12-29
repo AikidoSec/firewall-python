@@ -18,6 +18,8 @@ def reset_cache():
         ("evil.com", "evil.com."),
         ("evil.com", "EVIL.COM."),
         ("bücher.example", "XN--BCHER-KVA.example"),
+        ("api.münchen.de", "api.xn--mnchen-3ya.de"),
+        ("api.xn--mnchen-3ya.de", "API.xn--mnchen-3ya.de"),
     ],
 )
 def test_blocks_other_spellings_of_domain(rule, hostname):
@@ -47,3 +49,16 @@ def test_reports_one_hostname_for_all_spellings():
     assert get_cache().hostnames.as_array() == [
         {"hostname": "api.com", "port": 443, "hits": 3}
     ]
+
+
+def test_reports_punycode_in_subdomain_unchanged():
+    should_block_outbound_domain("api.xn--mnchen-3ya.de", 443)
+
+    assert get_cache().hostnames.as_array() == [
+        {"hostname": "api.xn--mnchen-3ya.de", "port": 443, "hits": 1}
+    ]
+
+
+@pytest.mark.parametrize("hostname", ["api.xn--999999999.com", None])
+def test_does_not_fail_on_invalid_punycode_or_no_hostname(hostname):
+    assert not should_block_outbound_domain(hostname, 443)
