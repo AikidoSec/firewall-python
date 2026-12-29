@@ -7,12 +7,7 @@ PLAIN_ROUTE_TYPES = (str, int, float, bool)
 
 
 def _update_context(context, source, value):
-    if source == "body":
-        context.set_body(value)
-    else:
-        setattr(context, source, value)
-    # Odoo runs its own SQL before it reads the request, and that caches the old values.
-    context.parsed_userinput.pop(source, None)
+    context.update_input(source, value)
     context.set_as_current_context()
 
 

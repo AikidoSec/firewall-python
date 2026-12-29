@@ -290,6 +290,54 @@ def test_form_body_after_raw_read_is_inspected(monkeypatch, inspect_raw_first):
         current_context.set(None)
 
 
+@pytest.mark.parametrize(
+    "path, headers, source, attack",
+    [
+        (
+            "/cookie",
+            {"Cookie": "name=\"Pops' OR '1'='1' --;x\""},
+            "cookies",
+            "Pops' OR '1'='1' --;x",
+        ),
+        ("/query?name=café' OR '1'='1", {}, "query", "café' OR '1'='1"),
+        ("/pets/caf%C3%A9'%20OR%20'1'='1", {}, "route_params", "café' OR '1'='1"),
+    ],
+)
+def test_flask_values_are_inspected_after_a_check_before_dispatch(
+    body_app, path, headers, source, attack
+):
+    from flask import request
+    from flask.sessions import SecureCookieSessionInterface
+    from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
+        context_contains_sql_injection,
+    )
+
+    def check(sql):
+        return context_contains_sql_injection(
+            sql=sql,
+            operation="psycopg2.Cursor.execute",
+            context=get_current_context(),
+            dialect="postgres",
+        )
+
+    class DatabaseSessions(SecureCookieSessionInterface):
+        def open_session(self, app, request):
+            check("SELECT * FROM sessions")
+            return super().open_session(app, request)
+
+    def select(name):
+        result = check(f"SELECT * FROM pets WHERE name = '{name}'")
+        return {"source": result.get("source"), "payload": result.get("payload")}
+
+    body_app.session_interface = DatabaseSessions()
+    body_app.add_url_rule("/cookie", "cookie", lambda: select(request.cookies["name"]))
+    body_app.add_url_rule("/query", "query", lambda: select(request.args["name"]))
+    body_app.add_url_rule("/pets/<name>", "pets", select)
+
+    response = body_app.test_client(use_cookies=False).get(path, headers=headers)
+    assert response.get_json() == {"source": source, "payload": attack}
+
+
 @pytest.fixture
 def body_app(monkeypatch):
     from flask import Flask
