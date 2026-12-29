@@ -177,6 +177,10 @@ class ServiceConfig:
 
     def should_block_outgoing_request(self, hostname: str) -> bool:
         mode = self.outbound_domains.get(hostname)
+        # Most specific wildcard first. Stops before "*.com", which isn't a valid rule.
+        while mode is None and hostname and hostname.count(".") > 1:
+            hostname = hostname.partition(".")[2]
+            mode = self.outbound_domains.get("*." + hostname)
 
         if self.block_new_outgoing_requests:
             # Only allow outgoing requests if the mode is "allow"

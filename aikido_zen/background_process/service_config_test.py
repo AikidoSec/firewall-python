@@ -142,6 +142,47 @@ def test_service_config_should_block_outgoing_request():
     )  # Block all when block_new_outgoing_requests=True
 
 
+@pytest.mark.parametrize(
+    "hostname, blocked",
+    [
+        ("api.example.com", True),
+        ("a.b.example.com", True),
+        ("example.com", False),
+        ("notexample.com", False),
+        ("ok.example.com", False),
+        ("api.internal.example.com", False),
+        ("shop.co.uk", True),
+        ("other.com", False),
+        ("api1.example.org", False),
+        ("a.b.example.org", False),
+        (None, False),
+    ],
+)
+def test_wildcard_outbound_domains(service_config, hostname, blocked):
+    service_config.update_outbound_domains(
+        [
+            {"hostname": "*.example.com", "mode": "block"},
+            {"hostname": "ok.example.com", "mode": "allow"},
+            {"hostname": "*.internal.example.com", "mode": "allow"},
+            {"hostname": "*.co.uk", "mode": "block"},
+            # Not valid, so these are ignored
+            {"hostname": "*.com", "mode": "block"},
+            {"hostname": "api*.example.org", "mode": "block"},
+            {"hostname": "*.*.example.org", "mode": "block"},
+        ]
+    )
+    assert service_config.should_block_outgoing_request(hostname) is blocked
+
+
+def test_wildcard_outbound_domains_when_new_requests_are_blocked(service_config):
+    service_config.set_block_new_outgoing_requests(True)
+    service_config.update_outbound_domains(
+        [{"hostname": "*.example.com", "mode": "allow"}]
+    )
+    assert not service_config.should_block_outgoing_request("api.example.com")
+    assert service_config.should_block_outgoing_request("example.com")
+
+
 def test_service_config_initialization():
     endpoints = [
         {

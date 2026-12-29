@@ -40,6 +40,7 @@ def test_on_start_sends_the_supported_features(mock_connection_manager):
         "request_count_exclusions",
         "rate_limit_user_exclusions",
         "packages",
+        "wildcard_outbound_domains",
     ]
 
 

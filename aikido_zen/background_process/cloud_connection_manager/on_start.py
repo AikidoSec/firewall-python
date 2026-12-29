@@ -8,6 +8,7 @@ SUPPORTED_FEATURES = [
     "request_count_exclusions",
     "rate_limit_user_exclusions",
     "packages",
+    "wildcard_outbound_domains",
 ]
 
 
