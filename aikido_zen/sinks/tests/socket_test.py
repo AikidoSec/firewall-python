@@ -9,6 +9,7 @@ import httpx
 from unittest.mock import patch, MagicMock
 import aikido_zen.sinks.socket  # Import to ensure patching
 from aikido_zen.context import current_context
+from aikido_zen.errors import AikidoSSRF
 from aikido_zen.test_utils import generate_context
 from aikido_zen.thread.thread_cache import get_cache
 from aikido_zen.background_process.service_config import ServiceConfig
@@ -111,6 +112,40 @@ def test_socket_getaddrinfo_block_specific_domain():
     assert "allowed.com" in hostname_dict
     assert hostname_dict["allowed.com"]["port"] == 80
     assert hostname_dict["allowed.com"]["hits"] == 1
+
+
+@pytest.mark.parametrize("host", ["LocalHost", "localhost.", "LOCALHOST."])
+def test_socket_getaddrinfo_blocks_other_spellings_of_domain(host):
+    get_cache().config.update_outbound_domains(
+        [{"hostname": "localhost", "mode": "block"}]
+    )
+
+    with pytest.raises(AikidoSSRF):
+        socket.getaddrinfo(host, 80)
+
+
+def test_socket_getaddrinfo_rule_for_exact_spelling_wins():
+    config = get_cache().config
+    config.set_block_new_outgoing_requests(True)
+    config.update_outbound_domains(
+        [
+            {"hostname": "localhost", "mode": "block"},
+            {"hostname": "LocalHost.", "mode": "allow"},
+        ]
+    )
+
+    socket.getaddrinfo("LocalHost.", 80)
+    with pytest.raises(AikidoSSRF):
+        socket.getaddrinfo("localhost", 80)
+
+
+def test_socket_getaddrinfo_reports_one_hostname_for_all_spellings():
+    for host in ["localhost", "LocalHost", "localhost."]:
+        socket.getaddrinfo(host, 80)
+
+    assert get_cache().hostnames.as_array() == [
+        {"hostname": "localhost", "port": 80, "hits": 3}
+    ]
 
 
 def test_socket_getaddrinfo_block_all_new_requests():

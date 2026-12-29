@@ -176,7 +176,10 @@ class ServiceConfig:
         self.block_new_outgoing_requests = bool(value)
 
     def should_block_outgoing_request(self, hostname: str) -> bool:
+        # Rules can be saved with capitals or a trailing dot, so try the exact name first
         mode = self.outbound_domains.get(hostname)
+        if mode is None and hostname:
+            mode = self.outbound_domains.get(hostname.lower().rstrip("."))
 
         if self.block_new_outgoing_requests:
             # Only allow outgoing requests if the mode is "allow"
