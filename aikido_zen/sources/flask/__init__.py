@@ -42,10 +42,10 @@ def _body_read_after(func, instance, args, kwargs, return_value):
     form = instance.__dict__.get("form")
     if form:
         body = keep_all_values(form)
-        if context.body != body:
+        if context.get_body_without_decoding() != body:
             context.set_body(body)
             context.parsed_userinput.pop("body", None)
-    elif context.body is None and return_value:
+    elif context.get_body_without_decoding() is None and return_value:
         context.set_body(return_value)
 
 

@@ -1,7 +1,15 @@
 import pytest
 import pickle
 import json
-from aikido_zen.context import Context, get_current_context, current_context
+from aikido_zen.context import (
+    Context,
+    UndecodedBody,
+    get_current_context,
+    current_context,
+)
+from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
+    context_contains_sql_injection,
+)
 
 LEVELS_TOO_DEEP_TO_PARSE = 1_000_000
 
@@ -62,7 +70,7 @@ def test_wsgi_context_1():
         "cookies": {"sessionId": "abc123xyz456"},
         "url": "https://example.com/hello",
         "query": {"user": ["JohnDoe"], "age": ["30", "35"]},
-        "body": 123,
+        "_body": 123,
         "route": "/hello",
         "subdomains": [],
         "user": None,
@@ -99,7 +107,7 @@ def test_wsgi_context_2():
         "cookies": {"sessionId": "abc123xyz456"},
         "url": "http://localhost:8080/hello",
         "query": {"user": ["JohnDoe"], "age": ["30", "35"]},
-        "body": {"test": True},
+        "_body": {"test": True},
         "route": "/hello",
         "subdomains": [],
         "user": None,
@@ -347,3 +355,47 @@ def test_set_bytes_with_json_prefix_too_deep_to_parse(opening):
     context = Context(req=basic_wsgi_req, body=body, source="flask")
     assert isinstance(context.body, str)
     assert context.body.endswith("1' OR 1=1 -- ")
+
+
+def test_raw_body_is_only_decoded_when_it_is_read():
+    context = Context(req=basic_wsgi_req, source="flask")
+    context.set_body(b"\x00\xffbinary")
+    assert context.get_body_without_decoding().value == b"\x00\xffbinary"
+    assert context.body == "\x00\ufffdbinary"
+    assert context.get_body_without_decoding().value is context.body
+
+
+@pytest.mark.parametrize(
+    "body, parsed",
+    [
+        ('{"a": [1]}'.encode("utf-16"), {"a": [1]}),
+        (b' {"a": "\xff"}', {"a": "\ufffd"}),
+        (b'["\xff"]', ["\ufffd"]),
+        (b'"\xff\\u0027"', "\ufffd'"),
+    ],
+)
+def test_json_body_is_parsed_when_it_is_set(body, parsed):
+    context = Context(req=basic_wsgi_req, source="flask")
+    context.set_body(body)
+    assert context.get_body_without_decoding() == parsed
+
+
+def test_body_set_during_the_decode_is_kept():
+    context = Context(req=basic_wsgi_req, source="flask")
+
+    class BodyReplacedDuringDecode(UndecodedBody):
+        def decode(self):
+            context.set_body({"name": "x"})
+            return super().decode()
+
+    context.body = BodyReplacedDuringDecode(b"name=x")
+    assert context.body == "name=x"
+    assert context.body == {"name": "x"}
+
+
+def test_sql_injection_in_an_undecoded_body_is_detected():
+    context = Context(req=basic_wsgi_req, source="flask")
+    context.set_body(b"\xff' OR 1=1 -- ")
+    sql = "SELECT * FROM users WHERE id = '\ufffd' OR 1=1 -- '"
+    result = context_contains_sql_injection(sql, "test", context, "mysql")
+    assert result["source"] == "body"

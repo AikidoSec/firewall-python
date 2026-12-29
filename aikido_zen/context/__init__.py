@@ -32,6 +32,21 @@ def get_current_context():
         return None
 
 
+class UndecodedBody:
+    """A raw body that becomes text the first time it is read"""
+
+    def __init__(self, value):
+        self.value = value
+
+    def decode(self):
+        # Another thread can decode or replace the body at the same time, so read the
+        # value once and store the text here, not on the context.
+        value = self.value
+        if isinstance(value, bytes):
+            self.value = value = value.decode("utf-8", errors="replace")
+        return value
+
+
 class Context:
     """
     A context object, it stores everything that is important
@@ -44,7 +59,8 @@ class Context:
         self.counted = False
         if context_obj:
             logger.debug("Creating Context instance based on dict object.")
-            self.__dict__.update(context_obj)
+            for name, value in context_obj.items():
+                setattr(self, name, value)
             return
         # Define emtpy variables/Properties :
         self.source = source
@@ -137,6 +153,10 @@ class Context:
                     return
             except (JSONDecodeError, ValueError, RecursionError):
                 pass
+            # Decoding a large binary body is slow, so a body that can't be JSON waits until it is read.
+            if not self.body.lstrip().startswith((b"{", b"[", b'"')):
+                self.body = UndecodedBody(self.body)
+                return
             # Use errors="replace" so invalid bytes become � instead of raising.
             # A strict decode would let attackers bypass detection by prepending a
             # single invalid byte to any payload.
@@ -148,6 +168,18 @@ class Context:
             parsed_body = json.loads(self.body)
             if parsed_body:
                 self.body = parsed_body
+
+    @property
+    def body(self):
+        body = self._body
+        return body.decode() if isinstance(body, UndecodedBody) else body
+
+    @body.setter
+    def body(self, body):
+        self._body = body
+
+    def get_body_without_decoding(self):
+        return self._body
 
     def get_route_metadata(self):
         """Returns a route_metadata object"""

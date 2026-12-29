@@ -104,11 +104,11 @@ def save_body(httprequest, data):
             for key, upload in files.items(multi=True):
                 if upload.filename:
                     body.setdefault(key, []).append(upload.filename)
-        elif context.body is None:
+        elif context.get_body_without_decoding() is None:
             body = data
         else:
             return
-        if body != context.body:
+        if body != context.get_body_without_decoding():
             _update_context(context, "body", body)
     except Exception as exc:
         logger.debug("Exception occurred whilst extracting Odoo request data: %s", exc)

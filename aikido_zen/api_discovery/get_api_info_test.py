@@ -1,4 +1,5 @@
 import pytest
+from aikido_zen.context import Context as RequestContext
 from .get_api_info import get_api_info
 from ..helpers.headers import Headers
 
@@ -21,6 +22,9 @@ class Context:
         self.headers.store_header("CONTENT_TYPE", content_type)
         self.query = query
         self.cookies = {}
+
+    def get_body_without_decoding(self):
+        return self.body
 
 
 def test_get_api_info_with_form_encoded_context(monkeypatch):
@@ -196,3 +200,10 @@ def test_auth_get_api_info(monkeypatch):
         },
         "auth": [{"scheme": "bearer", "type": "http"}],
     }
+
+
+def test_get_api_info_does_not_decode_an_undecoded_body():
+    context = RequestContext({"headers": Headers(), "query": {}, "xml": {}})
+    context.set_body(b"\x00binary upload")
+    assert get_api_info(context) == {}
+    assert isinstance(context.get_body_without_decoding().value, bytes)

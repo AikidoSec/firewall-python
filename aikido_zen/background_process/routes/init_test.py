@@ -27,6 +27,9 @@ class Context:
         self.query = query
         self.cookies = cookies
 
+    def get_body_without_decoding(self):
+        return self.body
+
 
 def gen_route_metadata(method="GET", route="/test", url="http://localhost:5000"):
     return {"method": method, "route": route, "url": url}

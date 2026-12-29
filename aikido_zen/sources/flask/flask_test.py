@@ -973,6 +973,26 @@ def test_large_upload_remains_available_and_only_form_fields_are_captured(body_a
     response.close()
 
 
+def test_reading_the_body_again_does_not_decode_it(body_app):
+    from flask import request
+
+    @body_app.post("/body")
+    def view():
+        request.get_data()
+        raw_body = get_current_context().get_body_without_decoding()
+        request.get_data()
+        assert request.form["name"] == "upload"
+        assert isinstance(raw_body.value, bytes)
+        assert get_current_context().body["name"] == "upload"
+        return "ok"
+
+    response = body_app.test_client().post(
+        "/body", data={"name": "upload"}, content_type="multipart/form-data"
+    )
+    assert response.status_code == 200
+    response.close()
+
+
 def test_every_value_of_a_repeated_form_field_is_inspected(body_app):
     from flask import request
     from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (

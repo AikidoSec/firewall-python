@@ -198,6 +198,17 @@ def test_unchanged_form_is_stored_once(context, odoo_http, stored_bodies):
     assert stored_bodies == [{"dog_name": [PAYLOAD]}]
 
 
+def test_reading_the_body_again_does_not_decode_it(context, odoo_http):
+    httprequest = _httprequest(odoo_http, {"dog_name": PAYLOAD}, "multipart/form-data")
+    httprequest.get_data()
+    raw_body = context.get_body_without_decoding()
+    httprequest.get_data()
+    _ = httprequest.form
+
+    assert isinstance(raw_body.value, bytes)
+    assert context.body == {"dog_name": [PAYLOAD]}
+
+
 def test_body_of_another_request_is_not_stored(context, odoo_http):
     other = Context(req=ENVIRON, source="odoo")
 
