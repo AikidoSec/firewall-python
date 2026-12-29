@@ -210,19 +210,6 @@ def blocklist(*ips):
     return [{"description": "Blocked for testing", "ips": list(ips)}]
 
 
-def test_sidequest_ip_gets_its_settings_on_the_context():
-    settings = {"responseTimeoutMs": 500, "maxInflightRequests": 10}
-    get_cache().apply_sidequest({"ips": ["1.2.3.4"], "settings": settings})
-    create_service_config()
-    set_context("1.2.3.4", route="/other")
-    assert request_handler(stage="pre_response") is None
-    assert current_context.get().sidequest_settings == settings
-
-    set_context("5.6.7.8", route="/other")
-    assert request_handler(stage="pre_response") is None
-    assert current_context.get().sidequest_settings is None
-
-
 def test_bypassed_ip_skips_all_checks():
     set_context("192.168.1.1")
     config = ServiceConfig(
@@ -246,6 +233,7 @@ def test_bypassed_ip_skips_all_checks():
             "allowedIPAddresses": [{"ips": ["4.4.4.0/24"]}],
         }
     )
+    get_cache().apply_sidequest(["192.168.1.1"])
 
     result = request_handler("pre_response")
 
@@ -254,6 +242,7 @@ def test_bypassed_ip_skips_all_checks():
 
 def test_blocked_ip():
     get_cache().apply_firewall_lists({"blockedIPAddresses": blocklist("192.168.1.1")})
+    get_cache().apply_sidequest(["192.168.1.1"])
     set_context("192.168.1.1")
     config = create_service_config()
     config.endpoints[0]["allowedIPAddresses"] = []  # Clear allowed ips for endpoint
@@ -264,6 +253,18 @@ def test_blocked_ip():
         "Your IP address is blocked due to Blocked for testing (Your IP: 192.168.1.1)",
         403,
     )
+
+
+def test_sidequest_ip_is_blocked():
+    get_cache().apply_sidequest(["1.2.3.4"])
+    set_context("1.2.3.4")
+    assert request_handler("pre_response") == (
+        "Your IP address is blocked due to suspicious activity. (Your IP: 1.2.3.4)",
+        403,
+    )
+
+    set_context("5.6.7.8")
+    assert request_handler("pre_response") is None
 
 
 def test_allowed_ip():

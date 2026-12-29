@@ -7,8 +7,6 @@ from .extract_cookies import extract_cookies_from_flask_request_and_save_data
 from .extract_query import extract_query_from_flask_request_and_save_data
 from .extract_view_args import extract_view_args_from_flask_request_and_save_data
 import aikido_zen.sources.functions.request_handler as funcs
-from aikido_zen.sources.functions.request_decision import decide_wsgi
-from aikido_zen.sources.functions.sidequest import Decoy
 from aikido_zen.sources.functions.response_with_context import (
     keep_context_for_body,
     record_file,
@@ -65,28 +63,18 @@ def _call(func, instance, args, kwargs):
     environ["aikido_zen.context"] = ref(context1)
     context1.set_as_current_context()
 
-    decision = decide_wsgi(context1, environ)
-    if isinstance(decision, Decoy):
-        return respond(
-            environ,
-            start_response,
-            decision.body,
-            decision.status,
-            headers=decision.headers,
-        )
-    if decision is not None:
-        msg, status_code = decision
-        return respond(environ, start_response, msg, status_code, mimetype="text/plain")
+    blocked = funcs.request_handler(stage="pre_response")
+    if blocked is not None:
+        from flask import Response
 
-
-def respond(environ, start_response, body, status, **kwargs):
-    from flask import Response
-
-    try:
-        return Response(body, status=status, **kwargs)(environ, start_response)
-    finally:
-        # Match Flask's teardown because these requests never enter Flask.
-        environ["werkzeug.request"] = None
+        msg, status_code = blocked
+        try:
+            return Response(msg, status=status_code, mimetype="text/plain")(
+                environ, start_response
+            )
+        finally:
+            # Match Flask's teardown because blocked requests never enter Flask.
+            environ["werkzeug.request"] = None
 
 
 def _with_request_context(func, instance, args, kwargs):

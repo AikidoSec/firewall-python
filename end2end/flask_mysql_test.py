@@ -2,7 +2,6 @@ import pytest
 import requests
 import time
 from .server.check_events_from_mock import fetch_events_from_mock, validate_started_event, filter_on_event_type, wait_for_heartbeats
-from .server.check_sidequest import check_decoy_is_served, check_form_submit_serves_the_next_decoy, check_form_miss_still_blocks_sql_injection
 # e2e tests for flask_mysql sample app
 base_url_fw = "http://localhost:8086"
 base_url_nofw = "http://localhost:8087"
@@ -149,6 +148,12 @@ def test_set_ip_forwarded_for():
     })
     assert res.status_code == 403
     assert res.text == "Your IP address is blocked due to geo restrictions (Your IP: 1.2.3.4)"
+    # IP blocked by Sidequest :
+    res = requests.get(base_url_fw + "/", headers={
+        "X-Forwarded-For": "45.33.32.156"
+    })
+    assert res.status_code == 403
+    assert res.text == "Your IP address is blocked due to suspicious activity. (Your IP: 45.33.32.156)"
 
 
 def test_firewall_list_hits_in_heartbeat():
@@ -174,17 +179,3 @@ def test_firewall_list_hits_in_heartbeat():
         assert user_agent_hits.get("monitoredtestbot", 0) >= 1
 
     wait_for_heartbeats("http://localhost:5000", check)
-
-
-def test_sidequest_serves_a_decoy_to_a_sidequest_ip():
-    check_decoy_is_served(base_url_fw)
-
-
-def test_sidequest_form_submit_serves_the_next_decoy():
-    check_form_submit_serves_the_next_decoy(base_url_fw + "/create")
-
-
-def test_sidequest_form_miss_still_blocks_sql_injection_in_the_body():
-    attack = check_form_miss_still_blocks_sql_injection(base_url_fw + "/create", 'Sidequest bobby", 1); -- ')
-    assert attack["pathToPayload"] == ".dog_name"
-    assert attack["payload"] == '"Sidequest bobby\\", 1); -- "'

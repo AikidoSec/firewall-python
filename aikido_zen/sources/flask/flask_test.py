@@ -7,7 +7,6 @@ import aikido_zen.sources.flask
 from aikido_zen.background_process.ipc import IPCClient
 from aikido_zen.context import current_context, get_current_context
 from aikido_zen.thread.thread_cache import get_cache
-from aikido_zen.test_utils import fake_sidequest
 
 sample_environ = {
     "REQUEST_METHOD": "POST",
@@ -339,201 +338,24 @@ def test_blocked_before_flask_releases_outer_request(body_app, monkeypatch):
     assert request_ref() is None
 
 
-@pytest.fixture
-def sidequest_app(monkeypatch):
+def test_only_a_request_that_is_not_blocked_is_counted():
     from flask import Flask
-
-    IPCClient.reset()
-    current_context.set(None)
-    get_cache().reset()
-    lookups, answers = fake_sidequest(monkeypatch, ["1.2.3.4"])
-    yield Flask(__name__), lookups, answers
-    get_cache().reset()
-    current_context.set(None)
-
-
-def test_sidequest_decoy_is_served_instead_of_the_app(sidequest_app):
-    import base64
     from werkzeug.test import Client
 
-    app, lookups, answers = sidequest_app
-    decoy = {
-        "kind": "decoy",
-        "status": 200,
-        "headers": {"Content-Type": "application/zip"},
-        "bodyBase64": base64.b64encode(b"PK fake").decode(),
-    }
-    answers.extend([decoy, decoy])
+    get_cache().reset()
+    app = Flask(__name__)
+    app.get("/")(lambda: "app")
 
-    @app.get("/backups.zip")
-    def view():
-        pytest.fail("The app ran for a decoy")
-
-    client = Client(app)
-    overrides = {"REMOTE_ADDR": "1.2.3.4"}
-    response = client.get("/backups%2Ezip?token=1", environ_overrides=overrides)
-    assert response.status_code == 200
-    assert response.headers["Content-Type"] == "application/zip"
-    assert response.headers["Cache-Control"] == "no-store"
-    assert response.data == b"PK fake"
-    head = client.head("/backups.zip", environ_overrides=overrides)
-    assert head.data == b""
-    assert head.headers["Content-Length"] == str(len(b"PK fake"))
-    assert lookups == [
-        {"ipAddress": "1.2.3.4", "method": "GET", "path": "/backups%2Ezip"},
-        {"ipAddress": "1.2.3.4", "method": "HEAD", "path": "/backups.zip"},
-    ]
-    assert get_cache().stats.total_hits == 0
-
-
-@pytest.mark.parametrize("ip", ["1.2.3.4", "5.6.7.8"])
-def test_sidequest_miss_runs_the_app(sidequest_app, ip):
-    from werkzeug.test import Client
-
-    app, lookups, answers = sidequest_app
-    answers.append(None)
-
-    @app.get("/")
-    def view():
-        return "app"
-
-    response = Client(app).get("/", environ_overrides={"REMOTE_ADDR": ip})
-    assert response.data == b"app"
-    assert len(lookups) == (1 if ip == "1.2.3.4" else 0)
+    assert Client(app).get("/").status_code == 200
     assert get_cache().stats.total_hits == 1
 
-
-def test_sidequest_decoy_is_not_counted_when_stats_sync_during_its_request(
-    sidequest_app, monkeypatch
-):
-    from types import SimpleNamespace
-    from werkzeug.test import Client
-
-    import aikido_zen.sources.functions.sidequest as sidequest
-
-    app, _, _ = sidequest_app
-    decoy = {"kind": "decoy", "status": 200, "headers": {}, "bodyBase64": ""}
-
-    def post(url, json, headers, timeout):
-        get_cache().stats.clear()
-        return SimpleNamespace(status_code=200, json=lambda: decoy)
-
-    monkeypatch.setattr(sidequest.requests, "post", post)
-    response = Client(app).get(
-        "/backups.zip", environ_overrides={"REMOTE_ADDR": "1.2.3.4"}
-    )
-    assert response.status_code == 200
-    assert get_cache().stats.total_hits == 0
-
-
-def test_blocked_request_is_not_counted_and_gets_no_decoy(sidequest_app):
-    from werkzeug.test import Client
-
-    app, lookups, _ = sidequest_app
     get_cache().apply_firewall_lists(
         {"blockedIPAddresses": [{"description": "test", "ips": ["1.2.3.4"]}]}
     )
-
     response = Client(app).get("/", environ_overrides={"REMOTE_ADDR": "1.2.3.4"})
     assert response.status_code == 403
-    assert get_cache().stats.total_hits == 0
-    assert lookups == []
-
-
-SIDEQUEST_FORM = {"kind": "form", "continuationId": "c1", "bodyFields": ["answer"]}
-
-
-@pytest.mark.parametrize("method, body", [("POST", "data"), ("PUT", "json")])
-def test_sidequest_form_submit_serves_the_next_decoy(sidequest_app, method, body):
-    import base64
-    from werkzeug.test import Client
-
-    app, lookups, answers = sidequest_app
-    download = base64.b64encode(b"download").decode()
-    answers.extend(
-        [SIDEQUEST_FORM, {"kind": "decoy", "status": 200, "bodyBase64": download}]
-    )
-
-    @app.route("/_legacy/backups/database.sql", methods=[method])
-    def view():
-        pytest.fail("The app ran for a decoy")
-
-    response = Client(app).open(
-        "/_legacy/backups/database.sql",
-        method=method,
-        environ_overrides={"REMOTE_ADDR": "1.2.3.4"},
-        **{body: {"answer": "AB12", "name": "not sent"}},
-    )
-    assert response.data == b"download"
-    assert lookups == [
-        {
-            "ipAddress": "1.2.3.4",
-            "method": method,
-            "path": "/_legacy/backups/database.sql",
-        },
-        {
-            "submit": {
-                "ipAddress": "1.2.3.4",
-                "continuationId": "c1",
-                "bodyFields": {"answer": "AB12"},
-            }
-        },
-    ]
-
-
-@pytest.mark.parametrize("method, body", [("POST", "data"), ("PUT", "json")])
-def test_sidequest_form_miss_leaves_the_whole_body_for_the_app_and_zen(
-    sidequest_app, method, body
-):
-    from flask import request
-    from werkzeug.test import Client
-
-    app, lookups, answers = sidequest_app
-    answers.extend([SIDEQUEST_FORM, None])
-    fields = {"answer": "AB12", "dog_name": "Bobby' OR 1=1 --"}
-    seen = {}
-
-    @app.route("/create", methods=[method])
-    def view():
-        seen["app"] = request.get_json() if request.is_json else request.form.to_dict()
-        seen["zen"] = dict(get_current_context().body)
-        return "app"
-
-    response = Client(app).open(
-        "/create",
-        method=method,
-        environ_overrides={"REMOTE_ADDR": "1.2.3.4"},
-        **{body: fields},
-    )
-    assert response.data == b"app"
-    assert seen["app"] == seen["zen"] == fields
-    assert len(lookups) == 2
-
-
-def test_sidequest_form_body_read_error_runs_the_app_and_is_counted(sidequest_app):
-    import io
-    from werkzeug.test import Client
-
-    app, lookups, answers = sidequest_app
-    answers.append(SIDEQUEST_FORM)
-
-    class BrokenInput(io.BytesIO):
-        def read(self, size=-1):
-            raise OSError("timed out")
-
-    @app.post("/create")
-    def view():
-        return "app"
-
-    response = Client(app).post(
-        "/create",
-        input_stream=BrokenInput(b"answer=AB12"),
-        content_type="application/x-www-form-urlencoded",
-        environ_overrides={"REMOTE_ADDR": "1.2.3.4"},
-    )
-    assert response.data == b"app"
-    assert len(lookups) == 1
     assert get_cache().stats.total_hits == 1
+    get_cache().reset()
 
 
 def test_client_ip_matches_proxy_fix_with_the_same_hop_count(body_app, monkeypatch):

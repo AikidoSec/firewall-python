@@ -1,13 +1,10 @@
-import base64
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from aikido_zen.context import current_context
-import aikido_zen.sources.functions.request_handler as funcs
 from aikido_zen.sources.functions.request_handler import request_handler
-from aikido_zen.test_utils import fake_sidequest
 from aikido_zen.thread.thread_cache import get_cache
 from . import starlette_applications, starlette_routing
 
@@ -16,10 +13,11 @@ from . import starlette_applications, starlette_routing
 def calls(monkeypatch):
     current_context.set(None)
     recorded = []
-    for module in (starlette_applications, funcs):
-        monkeypatch.setattr(
-            module, "request_handler", lambda **kwargs: recorded.append(kwargs)
-        )
+    monkeypatch.setattr(
+        starlette_applications,
+        "request_handler",
+        lambda **kwargs: recorded.append(kwargs),
+    )
     yield recorded
     current_context.set(None)
 
@@ -128,7 +126,6 @@ async def test_a_blocked_request_is_answered_without_the_app_and_not_reported(
         return None
 
     monkeypatch.setattr(starlette_applications, "request_handler", block_the_request)
-    monkeypatch.setattr(funcs, "request_handler", block_the_request)
     app = AsyncMock()
 
     sent = await call(app, make_scope(path="/no-route-here"))
@@ -190,114 +187,23 @@ async def test_only_a_response_from_a_route_is_used_for_route_discovery(
     ]
 
 
-@pytest.fixture
-def sidequest(monkeypatch):
+@pytest.mark.asyncio
+async def test_only_a_request_that_is_not_blocked_is_counted(monkeypatch):
     monkeypatch.setattr(starlette_applications, "request_handler", request_handler)
-    monkeypatch.setattr(funcs, "request_handler", request_handler)
-    get_cache().reset()
-    yield fake_sidequest(monkeypatch, ["1.1.1.1"])
     get_cache().reset()
 
+    async def get_status():
+        send = AsyncMock()
+        arguments = (make_scope(), None, send)
+        await starlette_applications._call(respond(200), None, arguments, {})
+        return send.await_args_list[0].args[0]["status"]
 
-async def send_request(app, scope, body=b""):
-    received = []
-    sent = []
-    messages = [{"type": "http.request", "body": body, "more_body": False}]
+    assert await get_status() == 200
+    assert get_cache().stats.total_hits == 1
 
-    async def receive():
-        return messages.pop(0) if messages else {"type": "http.disconnect"}
-
-    async def send(message):
-        sent.append(message)
-
-    async def recording_app(scope, receive, send):
-        received.append(await receive())
-        await app(scope, receive, send)
-
-    await starlette_applications._call(recording_app, None, (scope, receive, send), {})
-    return received, sent
-
-
-DECOY = {
-    "kind": "decoy",
-    "status": 200,
-    "headers": {"Content-Type": "application/zip"},
-    "bodyBase64": base64.b64encode(b"PK fake").decode(),
-}
-SIDEQUEST_FORM = {"kind": "form", "continuationId": "c1", "bodyFields": ["answer"]}
-
-
-@pytest.mark.asyncio
-async def test_sidequest_decoy_is_served_instead_of_the_app(sidequest):
-    lookups, answers = sidequest
-    answers.append(DECOY)
-    app = AsyncMock()
-
-    scope = make_scope(path="/backups.zip", raw_path=b"/backups%2Ezip")
-    _, sent = await send_request(app, scope)
-
-    app.assert_not_awaited()
-    assert sent == [
-        {
-            "type": "http.response.start",
-            "status": 200,
-            "headers": [
-                (b"content-type", b"application/zip"),
-                (b"cache-control", b"no-store"),
-                (b"content-length", b"7"),
-            ],
-        },
-        {"type": "http.response.body", "body": b"PK fake", "more_body": False},
-    ]
-    assert lookups == [
-        {"ipAddress": "1.1.1.1", "method": "GET", "path": "/backups%2Ezip"}
-    ]
-    assert get_cache().stats.total_hits == 0
-    assert not get_cache().routes.routes
-
-
-def run_without_asyncio(coroutine):
-    with pytest.raises(StopIteration) as stop:
-        coroutine.send(None)
-    return stop.value.value
-
-
-def test_sidequest_ip_on_a_loop_that_is_not_asyncio_runs_the_app(sidequest):
-    lookups, _ = sidequest
-
-    _, sent = run_without_asyncio(send_request(respond(200), make_scope()))
-
-    assert sent[0]["status"] == 200
-    assert lookups == []
-
-
-@pytest.mark.asyncio
-async def test_blocked_request_is_not_counted_and_gets_no_decoy(sidequest):
-    lookups, _ = sidequest
     get_cache().apply_firewall_lists(
         {"blockedIPAddresses": [{"description": "test", "ips": ["1.1.1.1"]}]}
     )
-
-    _, sent = await send_request(AsyncMock(), make_scope())
-
-    assert sent[0]["status"] == 403
-    assert get_cache().stats.total_hits == 0
-    assert lookups == []
-
-
-@pytest.mark.asyncio
-async def test_sidequest_form_miss_leaves_the_whole_body_for_the_app(sidequest):
-    lookups, answers = sidequest
-    answers.extend([SIDEQUEST_FORM, None])
-    body = b"answer=AB12&dog_name=Bobby"
-    headers = [
-        (b"content-type", b"application/x-www-form-urlencoded"),
-        (b"content-length", str(len(body)).encode()),
-    ]
-    scope = make_scope(method="POST", path="/create", headers=headers)
-
-    received, _ = await send_request(respond(200), scope, body)
-
-    assert received == [{"type": "http.request", "body": body, "more_body": False}]
-    assert len(lookups) == 2
+    assert await get_status() == 403
     assert get_cache().stats.total_hits == 1
+    get_cache().reset()
