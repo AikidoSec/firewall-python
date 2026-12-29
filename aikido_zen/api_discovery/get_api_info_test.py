@@ -23,6 +23,9 @@ class Context:
         self.query = query
         self.cookies = {}
 
+    def get_body_without_decoding(self):
+        return self.body
+
 
 def test_get_api_info_with_form_encoded_context(monkeypatch):
     monkeypatch.setenv("AIKIDO_FEATURE_COLLECT_API_SCHEMA", "1")
@@ -203,4 +206,4 @@ def test_get_api_info_does_not_decode_an_undecoded_body():
     context = RequestContext({"headers": Headers(), "query": {}, "xml": {}})
     context.set_body(b"\x00binary upload")
     assert get_api_info(context) == {}
-    assert "body" not in vars(context)
+    assert isinstance(context.get_body_without_decoding().value, bytes)

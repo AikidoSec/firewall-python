@@ -19,6 +19,7 @@ def mock_context():
         "url": "http://localhost:8080/test/route",
     }
     context.body = {}
+    context.get_body_without_decoding.return_value = context.body
     return context
 
 

@@ -1,7 +1,12 @@
 import pytest
 import pickle
 import json
-from aikido_zen.context import Context, get_current_context, current_context
+from aikido_zen.context import (
+    Context,
+    UndecodedBody,
+    get_current_context,
+    current_context,
+)
 from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
     context_contains_sql_injection,
 )
@@ -65,7 +70,7 @@ def test_wsgi_context_1():
         "cookies": {"sessionId": "abc123xyz456"},
         "url": "https://example.com/hello",
         "query": {"user": ["JohnDoe"], "age": ["30", "35"]},
-        "body": 123,
+        "_body": 123,
         "route": "/hello",
         "subdomains": [],
         "user": None,
@@ -101,7 +106,7 @@ def test_wsgi_context_2():
         "cookies": {"sessionId": "abc123xyz456"},
         "url": "http://localhost:8080/hello",
         "query": {"user": ["JohnDoe"], "age": ["30", "35"]},
-        "body": {"test": True},
+        "_body": {"test": True},
         "route": "/hello",
         "subdomains": [],
         "user": None,
@@ -353,9 +358,9 @@ def test_set_bytes_with_json_prefix_too_deep_to_parse(opening):
 def test_raw_body_is_only_decoded_when_it_is_read():
     context = Context(req=basic_wsgi_req, source="flask")
     context.set_body(b"\x00\xffbinary")
-    assert "body" not in vars(context)
+    assert context.get_body_without_decoding().value == b"\x00\xffbinary"
     assert context.body == "\x00\ufffdbinary"
-    assert vars(context)["body"] == "\x00\ufffdbinary"
+    assert context.get_body_without_decoding().value is context.body
 
 
 @pytest.mark.parametrize(
@@ -370,19 +375,19 @@ def test_raw_body_is_only_decoded_when_it_is_read():
 def test_json_body_is_parsed_when_it_is_set(body, parsed):
     context = Context(req=basic_wsgi_req, source="flask")
     context.set_body(body)
-    assert vars(context)["body"] == parsed
+    assert context.get_body_without_decoding() == parsed
 
 
 def test_body_set_during_the_decode_is_kept():
     context = Context(req=basic_wsgi_req, source="flask")
-    context.set_body(b"name=x")
 
-    class BodyReplacedDuringDecode(bytes):
-        def decode(self, *args, **kwargs):
+    class BodyReplacedDuringDecode(UndecodedBody):
+        def decode(self):
             context.set_body({"name": "x"})
-            return super().decode(*args, **kwargs)
+            return super().decode()
 
-    context.undecoded_body = BodyReplacedDuringDecode(b"name=x")
+    context.body = BodyReplacedDuringDecode(b"name=x")
+    assert context.body == "name=x"
     assert context.body == {"name": "x"}
 
 
