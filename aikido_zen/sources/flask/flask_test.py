@@ -1030,6 +1030,55 @@ def test_every_value_of_a_repeated_cookie_is_inspected(body_app):
     response.close()
 
 
+@pytest.mark.parametrize(
+    "path, cookie, source, attack",
+    [
+        ("/cookie", 'name="x\' OR 1=1 --;a"', "cookies", "x' OR 1=1 --;a"),
+        ("/query?name=café' OR 1=1 --", "", "query", "café' OR 1=1 --"),
+        ("/pets/x%3B' OR 1=1 --", "", "route_params", "x;' OR 1=1 --"),
+    ],
+)
+def test_values_from_flask_are_inspected_after_a_check_during_session_setup(
+    body_app, path, cookie, source, attack
+):
+    from flask import request
+    from flask.sessions import SecureCookieSessionInterface
+    from aikido_zen.vulnerabilities.sql_injection.context_contains_sql_injection import (
+        context_contains_sql_injection,
+    )
+
+    def check(sql):
+        return context_contains_sql_injection(
+            sql=sql,
+            operation="psycopg2.Cursor.execute",
+            context=get_current_context(),
+            dialect="postgres",
+        )
+
+    class DatabaseSession(SecureCookieSessionInterface):
+        def open_session(self, app, req):
+            assert check("SELECT * FROM sessions") == {}
+            return super().open_session(app, req)
+
+    body_app.session_interface = DatabaseSession()
+
+    def view(name=None):
+        name = name or request.args.get("name") or request.cookies["name"]
+        result = check(f"SELECT * FROM pets WHERE name = '{name}'")
+        assert result["source"] == source
+        assert result["payload"] == attack
+        return "ok"
+
+    for rule in ("/cookie", "/query", "/pets/<name>"):
+        body_app.add_url_rule(rule, view_func=view)
+
+    response = body_app.test_client(use_cookies=False).get(
+        path, headers={"Cookie": cookie}
+    )
+    assert response.status_code == 200
+    response.close()
+
+
 @pytest.mark.parametrize("reader", ["json", "form", "data"])
 def test_body_read_during_session_setup_is_inspected(body_app, reader):
     import json

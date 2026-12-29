@@ -19,13 +19,15 @@ def extract_strings_from_user_input_cached(obj, source):
         #  context may not exist in all situations, in that cases the cache should be skipped
         return extract_strings_from_user_input(obj)
 
-    if context.parsed_userinput and context.parsed_userinput.get(source):
-        return context.parsed_userinput.get(source)
-    if obj is None or (isinstance(obj, dict) and not obj):
-        return {}
+    saved, strings = context.parsed_userinput.get(source, (None, {}))
+    if obj is saved or obj is None or (isinstance(obj, dict) and not obj):
+        return strings
     res = extract_strings_from_user_input(obj)
+    # The framework can replace a value after a check. The app can use either, so keep both.
+    for string, path in strings.items():
+        res.setdefault(string, path)
 
-    context.parsed_userinput[source] = res
+    context.parsed_userinput[source] = (obj, res)
     context.set_as_current_context()
     return res
 
