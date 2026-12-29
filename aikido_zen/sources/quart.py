@@ -1,8 +1,6 @@
 from aikido_zen.context import Context, get_current_context
 from aikido_zen.middleware.asgi import send_status_code_and_text
 from .functions.request_handler import request_handler
-from .functions.request_decision import decide_asgi
-from .functions.sidequest import Decoy, send_decoy
 from ..helpers.get_argument import get_argument
 from ..helpers.keep_all_values import keep_all_values
 from ..helpers.logging import logger
@@ -64,11 +62,9 @@ async def _handle_request_after(func, instance, args, kwargs):
 
 async def _with_request_context(app, scope, receive, send, context):
     context.set_as_current_context()
-    decision, receive = await decide_asgi(context, scope, receive)
-    if isinstance(decision, Decoy):
-        return await send_decoy(send, decision)
-    if decision:
-        return await send_status_code_and_text(send, decision)
+    blocked = request_handler(stage="pre_response")
+    if blocked:
+        return await send_status_code_and_text(send, blocked)
     return await app(scope, receive, send)
 
 
@@ -76,7 +72,7 @@ async def _with_request_context(app, scope, receive, send, context):
 def patch(m):
     """
     patching module quart.app
-    - patches Quart.__call__ (creates Context, blocks requests, serves Sidequest decoys)
+    - patches Quart.__call__ (creates Context, blocks requests)
     - patches Quart.handle_request (Stores body/cookies, checks status code)
     """
     patch_function(m, "Quart.__call__", _call)

@@ -1,4 +1,3 @@
-import base64
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
@@ -69,97 +68,38 @@ async def test_every_value_of_a_repeated_cookie_is_inspected():
 
 
 @pytest.fixture
-def sidequest(monkeypatch):
+def clean_cache():
     get_cache().reset()
-    yield test_utils.fake_sidequest(monkeypatch, ["1.1.1.1"])
+    yield
     get_cache().reset()
 
 
-async def serve(app, path, raw_path, headers=(), body=b""):
+@pytest.mark.asyncio
+async def test_a_blocked_request_does_not_reach_the_app(clean_cache):
+    get_cache().apply_firewall_lists(
+        {"blockedIPAddresses": [{"description": "test", "ips": ["1.1.1.1"]}]}
+    )
     scope = {
         "type": "http",
-        "method": "POST" if body else "GET",
-        "path": path,
-        "raw_path": raw_path,
+        "method": "GET",
+        "path": "/",
         "query_string": b"",
-        "headers": list(headers),
+        "headers": [],
         "client": ("1.1.1.1", 0),
         "server": ("localhost", 80),
         "scheme": "http",
     }
-    messages = [{"type": "http.request", "body": body, "more_body": False}]
-    sent = []
+    app, send = AsyncMock(), AsyncMock()
 
-    async def receive():
-        return messages.pop(0)
-
-    async def send(message):
-        sent.append(message)
-
-    await _call(app, None, (scope, receive, send), {})
-    return sent
-
-
-@pytest.mark.asyncio
-async def test_sidequest_decoy_is_served_before_the_request_is_counted(sidequest):
-    lookups, answers = sidequest
-    answers.append(
-        {
-            "kind": "decoy",
-            "status": 200,
-            "bodyBase64": base64.b64encode(b"PK fake").decode(),
-        }
-    )
-    app = AsyncMock()
-
-    sent = await serve(app, "/backups.zip", b"/backups%2Ezip")
+    await _call(app, None, (scope, None, send), {})
 
     app.assert_not_awaited()
-    assert sent[0]["status"] == 200
-    assert sent[1]["body"] == b"PK fake"
-    assert lookups[0]["path"] == "/backups%2Ezip"
-    assert get_cache().stats.total_hits == 0
-
-
-@pytest.mark.asyncio
-async def test_blocked_request_is_not_counted_and_gets_no_decoy(sidequest):
-    lookups, _ = sidequest
-    get_cache().apply_firewall_lists(
-        {"blockedIPAddresses": [{"description": "test", "ips": ["1.1.1.1"]}]}
-    )
-
-    sent = await serve(AsyncMock(), "/", b"/")
-
-    assert sent[0]["status"] == 403
-    assert get_cache().stats.total_hits == 0
-    assert lookups == []
-
-
-@pytest.mark.asyncio
-async def test_sidequest_form_miss_leaves_the_whole_body_for_quart(sidequest):
-    lookups, answers = sidequest
-    answers.extend(
-        [{"kind": "form", "continuationId": "c1", "bodyFields": ["answer"]}, None]
-    )
-    body = b"answer=AB12&dog_name=Bobby"
-    headers = [
-        (b"content-type", b"application/x-www-form-urlencoded"),
-        (b"content-length", str(len(body)).encode()),
-    ]
-    received = []
-
-    async def app(scope, receive, send):
-        received.append(await receive())
-
-    await serve(app, "/create", b"/create", headers, body)
-
-    assert received == [{"type": "http.request", "body": body, "more_body": False}]
-    assert len(lookups) == 2
+    assert send.await_args_list[0].args[0]["status"] == 403
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status_code, counted", [(200, 1), (404, 0)])
-async def test_request_is_counted_after_the_response(sidequest, status_code, counted):
+async def test_request_is_counted_after_the_response(clean_cache, status_code, counted):
     test_utils.generate_and_set_context(route="/create")
     handle_request = AsyncMock(return_value=MagicMock(status_code=status_code))
 

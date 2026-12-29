@@ -59,15 +59,10 @@ responses = {
         "updatedAt": 1,
         "enabled": True,
         "sidequestIPs": ["45.33.32.156"],
-        "responseTimeoutMs": 1000,
-        "maxBodySizeBytes": 32768,
-        "maxInflightRequests": 10,
     },
 }
 
 events = []  # [{ 'event': ..., 'requestHeaders': ... }]
-sidequest_decoys = {}  # path or continuationId -> decoy or form
-sidequest_lookups = []
 
 
 @app.route('/config', methods=['GET'])
@@ -112,38 +107,6 @@ def post_events():
 @app.route('/api/runtime/sidequest/config', methods=['GET'])
 def get_sidequest_config():
     return jsonify(responses["sidequest"])
-
-
-@app.route('/api/runtime/sidequest/response', methods=['POST'])
-def get_sidequest_response():
-    lookup = request.get_json()
-    sidequest_lookups.append(lookup)
-    decoy = sidequest_decoys.get(lookup.get("path"))
-    if decoy is None:
-        return "", 204
-    return jsonify(decoy)
-
-
-@app.route('/api/runtime/sidequest/submit', methods=['POST'])
-def get_sidequest_submit():
-    submission = request.get_json()
-    sidequest_lookups.append(submission)
-    decoy = sidequest_decoys.get(submission.get("continuationId"))
-    if decoy is None:
-        return "", 204
-    return jsonify(decoy)
-
-
-@app.route('/mock/sidequest/decoys', methods=['POST'])
-def mock_set_sidequest_decoys():
-    sidequest_decoys.clear()
-    sidequest_decoys.update(request.get_json())
-    return jsonify({})
-
-
-@app.route('/mock/sidequest/lookups', methods=['GET'])
-def mock_get_sidequest_lookups():
-    return jsonify(sidequest_lookups)
 
 
 @app.route('/mock/config', methods=['POST'])

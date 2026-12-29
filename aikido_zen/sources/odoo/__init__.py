@@ -6,8 +6,6 @@ from aikido_zen.helpers.get_argument import get_argument
 from aikido_zen.helpers.logging import logger
 from aikido_zen.sinks import after, before, on_import, patch_function
 import aikido_zen.sources.functions.request_handler as funcs
-from aikido_zen.sources.functions.request_decision import decide_wsgi
-from aikido_zen.sources.functions.sidequest import Decoy
 from aikido_zen.sources.functions.response_with_context import (
     keep_context_for_body,
     record_file,
@@ -44,12 +42,7 @@ def _handle_request(func, args, kwargs):
         context = Context(req=environ, source="odoo")
         environ["aikido_zen.odoo_context"] = ref(context)
         context.set_as_current_context()
-        decision = decide_wsgi(context, environ)
-        if isinstance(decision, Decoy):
-            from werkzeug.wrappers import Response
-
-            response = Response(decision.body, decision.status, decision.headers)
-            return response(environ, start_response)
+        blocked = funcs.request_handler(stage="pre_response")
         # Odoo keeps a handled exception (exc.error_response), and its traceback holds this frame.
         del context
     except Exception as e:
@@ -58,10 +51,10 @@ def _handle_request(func, args, kwargs):
         current_context.set(None)
         return func(*args, **kwargs)
 
-    if decision is not None:
+    if blocked is not None:
         from werkzeug.wrappers import Response
 
-        message, status_code = decision
+        message, status_code = blocked
         response = Response(message, status=status_code, mimetype="text/plain")
         return response(environ, start_response)
 

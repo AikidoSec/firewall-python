@@ -91,7 +91,7 @@ class CloudConnectionManager:
         return update_firewall_lists(self)
 
     def update_sidequest(self):
-        """Fetches which client IPs get decoys"""
+        """Fetches whether Sidequest is enabled, and which client IPs it blocks"""
         return update_sidequest(self)
 
     def report_api_event(self, event):

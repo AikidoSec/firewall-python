@@ -87,7 +87,4 @@ def test_fetch_sidequest_config_local():
         "updatedAt": 1,
         "enabled": True,
         "sidequestIPs": ["45.33.32.156"],
-        "responseTimeoutMs": 1000,
-        "maxBodySizeBytes": 32768,
-        "maxInflightRequests": 10,
     }

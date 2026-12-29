@@ -35,6 +35,7 @@ def pre_response():
     - Checks if the IP is allowed to access the route (route-specific)
     - Checks if the IP is in an allowlist (if that exists)
     - Checks if the IP is in a blocklist (if that exists)
+    - Checks if Sidequest blocks the IP, because it caused an attack wave
     - Checks if the user agent is blocked (if the regex exists)
     """
     context = ctx.get_current_context()
@@ -72,10 +73,13 @@ def pre_response():
         if reason:
             return f"Your IP address is blocked due to {reason} (Your IP: {ip})", 403
 
+        if cache.sidequest.has(ip):
+            msg = f"Your IP address is blocked due to suspicious activity. (Your IP: {ip})"
+            return msg, 403
+
     if lists.is_user_agent_blocked(context.get_user_agent(), stats):
         msg = "You are not allowed to access this resource because you have been identified as a bot."
         return msg, 403
-    context.sidequest_settings = cache.sidequest.settings_for_ip(ip)
     return None
 
 

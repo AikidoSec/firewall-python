@@ -58,7 +58,7 @@ class ReportingApiHTTP(ReportingApi):
         return self.to_api_response(res)
 
     def fetch_sidequest_config(self, token):
-        """Fetches which client IPs get decoys, and the limits for looking them up"""
+        """Fetches whether Sidequest is enabled, and which client IPs it blocks"""
         try:
             res = requests.get(
                 self.reporting_url + "api/runtime/sidequest/config",

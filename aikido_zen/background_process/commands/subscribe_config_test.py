@@ -69,31 +69,15 @@ def test_workers_receive_lists_before_settings_and_only_when_changed():
 def test_workers_receive_sidequest_ips_before_settings_and_only_when_changed():
     manager = CloudConnectionManager(False, None, "test-token", None)
     manager.update_service_config({"success": True})
-    config = {
-        "updatedAt": 1,
-        "enabled": True,
-        "sidequestIPs": ["1.2.3.4"],
-        "responseTimeoutMs": 500,
-        "maxBodySizeBytes": 4096,
-        "maxInflightRequests": 10,
-    }
+    config = {"updatedAt": 1, "enabled": True, "sidequestIPs": ["1.2.3.4"]}
     manager.sidequest.apply_config(config)
     with subscribe(manager) as worker:
-        assert receive(worker) == {
-            "sidequest": {
-                "ips": ["1.2.3.4"],
-                "settings": {
-                    "responseTimeoutMs": 500,
-                    "maxBodySizeBytes": 4096,
-                    "maxInflightRequests": 10,
-                },
-            }
-        }
+        assert receive(worker) == {"sidequest": ["1.2.3.4"]}
         assert receive(worker) == manager.conf.to_dict()
 
         change = {"added": ["5.6.7.8"], "removed": ["1.2.3.4"], "updatedAt": 2}
         manager.sidequest.apply_ip_changes(change)
-        assert receive(worker)["sidequest"]["ips"] == ["5.6.7.8"]
+        assert receive(worker) == {"sidequest": ["5.6.7.8"]}
 
         manager.sidequest.apply_config(
             {**config, "updatedAt": 3, "sidequestIPs": ["5.6.7.8"]}
@@ -102,7 +86,7 @@ def test_workers_receive_sidequest_ips_before_settings_and_only_when_changed():
         assert receive(worker) == manager.conf.to_dict()
 
         with subscribe(manager) as late:
-            assert receive(late)["sidequest"]["ips"] == ["5.6.7.8"]
+            assert receive(late) == {"sidequest": ["5.6.7.8"]}
             assert receive(late) == manager.conf.to_dict()
 
 

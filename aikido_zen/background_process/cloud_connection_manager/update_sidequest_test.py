@@ -8,14 +8,7 @@ from aikido_zen.background_process.cloud_connection_manager import (
 )
 from .update_sidequest import update_sidequest
 
-CONFIG = {
-    "updatedAt": 1,
-    "enabled": True,
-    "sidequestIPs": ["1.2.3.4"],
-    "responseTimeoutMs": 500,
-    "maxBodySizeBytes": 4096,
-    "maxInflightRequests": 10,
-}
+CONFIG = {"updatedAt": 1, "enabled": True, "sidequestIPs": ["1.2.3.4"]}
 
 
 class MockApi:
@@ -47,21 +40,14 @@ def published_sidequest(connection_manager):
 def test_update_sidequest_applies_the_config(connection_manager):
     connection_manager.api.responses.append(CONFIG)
     update_sidequest(connection_manager)
-    assert published_sidequest(connection_manager) == {
-        "ips": ["1.2.3.4"],
-        "settings": {
-            "responseTimeoutMs": 500,
-            "maxBodySizeBytes": 4096,
-            "maxInflightRequests": 10,
-        },
-    }
+    assert published_sidequest(connection_manager) == ["1.2.3.4"]
 
 
 @pytest.mark.parametrize(
     "response",
     [
         {"success": False, "error": "timeout"},
-        {**CONFIG, "updatedAt": 2, "responseTimeoutMs": 0},
+        {**CONFIG, "updatedAt": 2, "sidequestIPs": None},
         ValueError("unexpected"),
     ],
 )
@@ -69,4 +55,4 @@ def test_update_sidequest_keeps_the_last_config_on_errors(connection_manager, re
     connection_manager.api.responses.extend([CONFIG, response])
     update_sidequest(connection_manager)
     update_sidequest(connection_manager)
-    assert published_sidequest(connection_manager)["ips"] == ["1.2.3.4"]
+    assert published_sidequest(connection_manager) == ["1.2.3.4"]

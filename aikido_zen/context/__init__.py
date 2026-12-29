@@ -40,7 +40,6 @@ class Context:
 
     def __init__(self, context_obj=None, body=None, req=None, source=None):
         self.is_behind_trusted_proxy = False
-        self.sidequest_settings = None
         self.counted = False
         if context_obj:
             logger.debug("Creating Context instance based on dict object.")
