@@ -30,7 +30,7 @@ def extract_request_if_possible(context):
         return None
     return {
         "method": getattr(context, "method", None),
-        "url": getattr(context, "url", None),
+        "url": context.get_url_with_query(),
         "ipAddress": getattr(context, "remote_address", None),
         "source": getattr(context, "source", None),
         "route": getattr(context, "route", None),

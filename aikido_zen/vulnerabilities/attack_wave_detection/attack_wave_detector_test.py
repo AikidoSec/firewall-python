@@ -2,6 +2,7 @@ import pytest
 from unittest.mock import patch
 from .attack_wave_detector import AttackWaveDetector
 import aikido_zen.test_utils as test_utils
+from aikido_zen.context import Context
 
 
 def new_attack_wave_detector():
@@ -468,3 +469,21 @@ def test_a_slow_web_scanner_that_triggers_in_the_third_interval():
         assert not detector.is_attack_wave(context, 404)
         assert not detector.is_attack_wave(context, 404)
         assert detector.is_attack_wave(context, 404)
+
+
+def test_requests_that_differ_only_by_query_are_separate_samples():
+    detector = new_attack_wave_detector()
+    for query in ["id=SLEEP(1)", "id=SLEEP(1)", "id=PG_SLEEP(1)"]:
+        environ = {
+            "REQUEST_METHOD": "GET",
+            "wsgi.url_scheme": "http",
+            "HTTP_HOST": "localhost",
+            "PATH_INFO": "/pets",
+            "QUERY_STRING": query,
+            "REMOTE_ADDR": "198.51.100.23",
+        }
+        detector.is_attack_wave(Context(req=environ, source="flask"), 200)
+    assert detector.get_samples_for_ip("198.51.100.23") == [
+        {"method": "GET", "url": "http://localhost/pets?id=SLEEP(1)"},
+        {"method": "GET", "url": "http://localhost/pets?id=PG_SLEEP(1)"},
+    ]

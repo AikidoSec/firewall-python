@@ -176,3 +176,55 @@ def test_create_attack_event_no_context_and_attack_data():
     assert attack_data["metadata"] == {"test": "true"}
     assert attack_data["payload"] == '{"key": "value"}'
     assert attack_data["stack"] is None
+
+
+@pytest.mark.parametrize(
+    "source, req",
+    [
+        (
+            "flask",
+            {
+                "REQUEST_METHOD": "GET",
+                "wsgi.url_scheme": "http",
+                "HTTP_HOST": "localhost:8080",
+                "PATH_INFO": "/read",
+                "QUERY_STRING": "path=../secret",
+            },
+        ),
+        (
+            "starlette",
+            {
+                "method": "GET",
+                "scheme": "http",
+                "server": ("localhost", 8080),
+                "path": "/read",
+                "query_string": b"path=../secret",
+                "headers": [],
+            },
+        ),
+    ],
+)
+def test_url_in_the_event_has_the_query_string(source, req):
+    event = create_detected_attack_api_event(
+        attack={"payload": "../secret", "metadata": {}},
+        context=Context(req=req, source=source),
+        blocked=True,
+        stack=None,
+    )
+    assert event["request"]["url"] == "http://localhost:8080/read?path=../secret"
+    assert event["request"]["route"] == "/read"
+
+
+def test_url_with_a_long_query_string_is_cut():
+    context = test_utils.generate_context(url="http://localhost/read")
+    context.query_string = "path=../secret&x=" + "a" * 3000
+    event = create_detected_attack_api_event(
+        attack={"payload": "../secret", "metadata": {}},
+        context=context,
+        blocked=True,
+        stack=None,
+    )
+    assert len(event["request"]["url"]) == 2048
+    assert event["request"]["url"].startswith(
+        "http://localhost/read?path=../secret&x=a"
+    )

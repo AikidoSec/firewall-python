@@ -22,7 +22,8 @@ def set_wsgi_attributes_on_context(context, environ):
     else:
         context.cookies = {}
     context.url = build_url_from_wsgi(environ)
-    context.query = parse_qs(environ["QUERY_STRING"])
+    context.query_string = environ["QUERY_STRING"]
+    context.query = parse_qs(context.query_string)
     connection_address = (
         environ.get("werkzeug.proxy_fix.orig", environ).get("REMOTE_ADDR") or ""
     )

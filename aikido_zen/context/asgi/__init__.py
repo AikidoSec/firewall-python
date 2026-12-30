@@ -24,7 +24,8 @@ def set_asgi_attributes_on_context(context, scope):
     context.cookies = parse_cookies(*context.headers.get("COOKIE", []))
 
     context.url = build_url_from_asgi(scope)
-    context.query = parse_qs(scope["query_string"].decode("utf-8", errors="replace"))
+    context.query_string = scope["query_string"].decode("utf-8", errors="replace")
+    context.query = parse_qs(context.query_string)
 
     raw_ip = scope["client"][0] if scope.get("client") else ""
     context.remote_address, context.is_behind_trusted_proxy = resolve_client_ip(
