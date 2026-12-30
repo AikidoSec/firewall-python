@@ -382,6 +382,31 @@ def test_scanner_requests_that_crash_the_view_report_an_attack_wave():
     get_cache().reset()
 
 
+def test_crash_before_the_view_counts_with_the_status_of_the_error_page():
+    from flask import Flask
+    from flask.sessions import SessionInterface
+    from werkzeug.test import Client
+
+    class BrokenSession(SessionInterface):
+        def open_session(self, app, request):
+            raise ConnectionError()
+
+    detector = attack_wave_detector_store._get_detector()
+    detector.suspicious_requests_map.clear()
+    detector.sent_events_map.clear()
+    get_cache().reset()
+    app = Flask(__name__)
+    app.session_interface = BrokenSession()
+    app.register_error_handler(500, lambda error: ("Not found", 404))
+
+    environ = {"REMOTE_ADDR": "198.51.100.23"}
+    for _ in range(15):
+        response = Client(app).get("/index.php", environ_overrides=environ)
+        assert response.status_code == 404
+    assert get_cache().stats.attack_waves_detected == 1
+    get_cache().reset()
+
+
 def test_client_ip_matches_proxy_fix_with_the_same_hop_count(body_app, monkeypatch):
     from flask import request
     from werkzeug.middleware.proxy_fix import ProxyFix
