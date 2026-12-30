@@ -40,6 +40,8 @@ class CloudConnectionManager:
         self.token = token  # Should be instance of the Token class!
         self.attack_times = []
         self.subscriptions = ConfigSubscriptions()
+        # Heartbeats can advance conf.last_updated_at without fetching the lists.
+        self.firewall_lists_updated_at = -1
         self.sidequest = Sidequest(self.subscriptions.publish_sidequest)
         self.routes = Routes(200)
         self.hostnames = Hostnames(200)
@@ -86,9 +88,8 @@ class CloudConnectionManager:
         """Update configuration based on the server's response"""
         return update_service_config(self, res)
 
-    def update_firewall_lists(self):
-        """Will update service config with blocklist of IP addresses"""
-        return update_firewall_lists(self)
+    def update_firewall_lists(self, config_updated_at=None):
+        update_firewall_lists(self, config_updated_at)
 
     def update_sidequest(self):
         """Fetches whether Sidequest is enabled, and which client IPs it blocks"""

@@ -29,7 +29,6 @@ def listen_for_config_updates(connection_manager, event_scheduler):
         return
 
     token = connection_manager.token
-    last_updated_at = connection_manager.conf.last_updated_at
     last_config_refresh_started_at = None
     # The stream sends config-updated on connect, right after the first poll fetched Sidequest.
     last_sidequest_refresh_at = time.monotonic()
@@ -57,8 +56,6 @@ def listen_for_config_updates(connection_manager, event_scheduler):
         return False
 
     def on_event(event):
-        nonlocal last_updated_at
-
         logger.debug("SSE event received: %s", event.event)
         if event.event == "sidequest-ips-changed":
             try:
@@ -77,7 +74,7 @@ def listen_for_config_updates(connection_manager, event_scheduler):
         try:
             payload = json.loads(event.data)
             config_updated_at = payload["configUpdatedAt"]
-            if config_updated_at <= last_updated_at:
+            if config_updated_at <= connection_manager.firewall_lists_updated_at:
                 return
         except (ValueError, KeyError, TypeError):
             logger.debug("SSE config-updated event has invalid payload: %s", event.data)
@@ -94,7 +91,6 @@ def listen_for_config_updates(connection_manager, event_scheduler):
             logger.debug(
                 "SSE config fetched, configUpdatedAt: %s", config.get("configUpdatedAt")
             )
-            last_updated_at = config.get("configUpdatedAt", config_updated_at)
         except Exception as e:
             logger.error("Failed to fetch config after SSE event : %s", e)
             return
@@ -102,8 +98,7 @@ def listen_for_config_updates(connection_manager, event_scheduler):
         def apply_config():
             # Runs on the scheduler/reporting thread, so config updates stay
             # on a single writer thread
-            connection_manager.update_service_config({**config, "success": True})
-            connection_manager.update_firewall_lists()
+            realtime.apply_config(connection_manager, config, config_updated_at)
 
         event_scheduler.enter(0, 1, apply_config)
 

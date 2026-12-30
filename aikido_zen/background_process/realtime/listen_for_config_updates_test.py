@@ -6,7 +6,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from aikido_zen.helpers.token import Token
+from ..cloud_connection_manager import CloudConnectionManager, on_start
 from .listen_for_config_updates import listen_for_config_updates
+from .start_polling_for_changes import poll_for_changes
 
 
 def make_event(event="config-updated", data=None):
@@ -20,8 +22,20 @@ def connection_manager():
     return MagicMock(
         token=Token("123"),
         serverless=None,
-        conf=MagicMock(last_updated_at=0),
+        firewall_lists_updated_at=0,
     )
+
+
+@pytest.fixture
+def manager():
+    api = MagicMock()
+    api.fetch_firewall_lists.return_value = {
+        "success": True,
+        "blockedIPAddresses": [],
+        "allowedIPAddresses": [],
+        "blockedUserAgents": "",
+    }
+    return CloudConnectionManager(False, api, Token("123"), False)
 
 
 def test_no_token(caplog):
@@ -119,7 +133,7 @@ def test_ignores_config_updated_event_missing_config_updated_at(connection_manag
 
 
 def test_ignores_config_updated_event_that_is_not_newer(connection_manager):
-    connection_manager.conf.last_updated_at = 100
+    connection_manager.firewall_lists_updated_at = 100
     on_event = get_on_event(connection_manager)
 
     with patch("aikido_zen.background_process.realtime.get_config") as mock_get_config:
@@ -130,7 +144,7 @@ def test_ignores_config_updated_event_that_is_not_newer(connection_manager):
 
 
 def test_fetches_and_applies_new_config_on_newer_event(connection_manager):
-    connection_manager.conf.last_updated_at = 100
+    connection_manager.firewall_lists_updated_at = 100
     event_scheduler = make_inline_scheduler()
     on_event = get_on_event(connection_manager, event_scheduler)
 
@@ -150,7 +164,7 @@ def test_fetches_and_applies_new_config_on_newer_event(connection_manager):
 def test_applying_the_new_config_is_scheduled_on_the_event_scheduler(
     connection_manager,
 ):
-    connection_manager.conf.last_updated_at = 100
+    connection_manager.firewall_lists_updated_at = 100
     event_scheduler = MagicMock()
     on_event = get_on_event(connection_manager, event_scheduler)
 
@@ -168,28 +182,24 @@ def test_applying_the_new_config_is_scheduled_on_the_event_scheduler(
     assert callable(args[2])
 
 
-def test_updates_last_updated_at_so_a_second_stale_event_is_ignored(
-    connection_manager,
-):
-    connection_manager.conf.last_updated_at = 100
-    event_scheduler = make_inline_scheduler()
-    on_event = get_on_event(connection_manager, event_scheduler)
+def test_stale_event_after_successful_refresh_is_ignored(manager):
+    on_event = get_on_event(manager, make_inline_scheduler())
 
     new_config = {"endpoints": [], "configUpdatedAt": 200}
     with patch(
         "aikido_zen.background_process.realtime.get_config", return_value=new_config
-    ) as mock_get_config:
+    ) as mock_get_config, patch(
+        "aikido_zen.background_process.realtime.listen_for_config_updates.CONFIG_REFRESH_THROTTLE_SECONDS",
+        0,
+    ):
         on_event(make_event(data={"configUpdatedAt": 200}))
-        # A second event claiming to be newer than the original lastUpdatedAt
-        # (100), but not newer than what we just fetched (200), should now be
-        # ignored without fetching again.
         on_event(make_event(data={"configUpdatedAt": 150}))
 
     mock_get_config.assert_called_once()
 
 
 def test_throttles_newer_events(connection_manager):
-    connection_manager.conf.last_updated_at = 100
+    connection_manager.firewall_lists_updated_at = 100
     event_scheduler = make_inline_scheduler()
     on_event = get_on_event(connection_manager, event_scheduler)
 
@@ -205,7 +215,7 @@ def test_throttles_newer_events(connection_manager):
 
 
 def test_handles_get_config_failure_gracefully(connection_manager, caplog):
-    connection_manager.conf.last_updated_at = 100
+    connection_manager.firewall_lists_updated_at = 100
     on_event = get_on_event(connection_manager)
 
     with patch(
@@ -244,7 +254,7 @@ def test_ignores_sidequest_ip_changes_with_invalid_json(connection_manager):
 def test_refreshes_sidequest_on_config_updated_at_most_every_9_seconds(
     connection_manager,
 ):
-    connection_manager.conf.last_updated_at = 100
+    connection_manager.firewall_lists_updated_at = 100
     with patch(
         "aikido_zen.background_process.realtime.listen_for_config_updates.time.monotonic",
         side_effect=[1000, 1005, 1010],
@@ -256,3 +266,101 @@ def test_refreshes_sidequest_on_config_updated_at_most_every_9_seconds(
         on_event(make_event(data={"configUpdatedAt": 100}))
         connection_manager.sidequest.refresh.set.assert_called_once_with()
     connection_manager.update_sidequest.assert_not_called()
+
+
+@pytest.mark.parametrize("first", ["sse", "poll"])
+def test_sse_and_poll_refresh_the_same_version_once(manager, first):
+    on_event = get_on_event(manager, make_inline_scheduler())
+    config = {"configUpdatedAt": 200}
+    with patch(
+        "aikido_zen.background_process.realtime.get_config_last_updated_at",
+        return_value=200,
+    ), patch(
+        "aikido_zen.background_process.realtime.get_config", return_value=config
+    ) as fetch:
+        if first == "sse":
+            on_event(make_event(data=config))
+        poll_for_changes(manager, manager.token, MagicMock())
+        if first == "poll":
+            on_event(make_event(data=config))
+
+    fetch.assert_called_once_with(manager.token)
+    manager.api.fetch_firewall_lists.assert_called_once_with(manager.token)
+    assert manager.conf.revision == 1
+
+
+@pytest.mark.parametrize("failure", [{"success": False}, {"success": True}, OSError()])
+def test_failed_list_refresh_is_retried_by_poll(manager, failure):
+    fetch = manager.api.fetch_firewall_lists
+    fetch.side_effect = [failure, fetch.return_value]
+    on_event = get_on_event(manager, make_inline_scheduler())
+    config = {"configUpdatedAt": 200}
+    with patch(
+        "aikido_zen.background_process.realtime.get_config_last_updated_at",
+        return_value=200,
+    ), patch("aikido_zen.background_process.realtime.get_config", return_value=config):
+        on_event(make_event(data=config))
+        assert manager.firewall_lists_updated_at == -1
+        poll_for_changes(manager, manager.token, MagicMock())
+        poll_for_changes(manager, manager.token, MagicMock())
+
+    assert manager.firewall_lists_updated_at == 200
+    assert fetch.call_count == 2
+
+
+@pytest.mark.parametrize("version", [200, 300])
+def test_poll_can_finish_while_an_sse_update_is_queued(manager, version):
+    scheduler = MagicMock()
+    on_event = get_on_event(manager, scheduler)
+    with patch(
+        "aikido_zen.background_process.realtime.get_config_last_updated_at",
+        return_value=version,
+    ), patch(
+        "aikido_zen.background_process.realtime.get_config",
+        side_effect=[{"configUpdatedAt": 200}, {"configUpdatedAt": version}],
+    ):
+        on_event(make_event(data={"configUpdatedAt": 200}))
+        apply_sse = scheduler.enter.call_args.args[2]
+        manager.update_service_config({"success": True, "configUpdatedAt": version})
+        poll_for_changes(manager, manager.token, scheduler)
+        apply_sse()
+
+    assert manager.conf.last_updated_at == version
+    assert manager.firewall_lists_updated_at == version
+    assert manager.conf.revision == 2
+    manager.api.fetch_firewall_lists.assert_called_once_with(manager.token)
+
+
+@pytest.mark.parametrize("version", [None, 100])
+def test_first_poll_after_successful_start_skips_loaded_lists(manager, version):
+    response = {"success": True}
+    if version is not None:
+        response["configUpdatedAt"] = version
+    manager.api.report.return_value = response
+    on_start(manager)
+    with patch(
+        "aikido_zen.background_process.realtime.get_config_last_updated_at",
+        return_value=version or 0,
+    ), patch("aikido_zen.background_process.realtime.get_config") as fetch:
+        poll_for_changes(manager, manager.token, MagicMock())
+    fetch.assert_not_called()
+    manager.api.fetch_firewall_lists.assert_called_once_with(manager.token)
+
+
+def test_failed_config_fetch_is_retried_and_newer_config_is_accepted(manager):
+    with patch(
+        "aikido_zen.background_process.realtime.get_config_last_updated_at",
+        side_effect=[100, 100, 200, 300],
+    ), patch(
+        "aikido_zen.background_process.realtime.get_config",
+        side_effect=[
+            {"success": False},
+            {"configUpdatedAt": 200},
+            {"configUpdatedAt": 300},
+        ],
+    ) as fetch:
+        for _ in range(4):
+            poll_for_changes(manager, manager.token, MagicMock())
+    assert fetch.call_count == 3
+    assert manager.api.fetch_firewall_lists.call_count == 2
+    assert manager.firewall_lists_updated_at == 300

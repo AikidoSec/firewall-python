@@ -22,7 +22,7 @@ def on_start(connection_manager):
 
     if res.get("success", True):
         connection_manager.update_service_config(res)
-        connection_manager.update_firewall_lists()
+        connection_manager.update_firewall_lists(res.get("configUpdatedAt", 0))
         logger.info("Established connection with Aikido Server")
 
     return res
