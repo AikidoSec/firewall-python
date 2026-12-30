@@ -20,10 +20,4 @@ def should_block_outbound_domain(hostname, port):
     config = process_cache.config
     if hostname in config.outbound_domains:
         return config.should_block_outgoing_request(hostname)
-    if hostname and "xn--" in normalized and normalized not in config.outbound_domains:
-        # Don't report the decoded name, because the dashboard rejects special letters
-        try:
-            normalized = normalized.encode("ascii").decode("idna")
-        except UnicodeError:
-            pass
     return config.should_block_outgoing_request(normalized)
