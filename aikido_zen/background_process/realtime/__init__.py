@@ -18,6 +18,19 @@ def get_realtime_url():
     return get_api_url()
 
 
+def apply_config(connection_manager, config, updated_at):
+    # A poll can finish while the SSE callback waits on the reporting thread.
+    updated_at = config.get("configUpdatedAt", updated_at)
+    if (
+        config.get("success") is False
+        or not isinstance(updated_at, int)
+        or updated_at <= connection_manager.firewall_lists_updated_at
+    ):
+        return
+    connection_manager.update_service_config({**config, "success": True})
+    connection_manager.update_firewall_lists(updated_at)
+
+
 def get_config(token):
     """Fetches the config from realtime URL"""
     url = get_api_url() + "api/runtime/config"

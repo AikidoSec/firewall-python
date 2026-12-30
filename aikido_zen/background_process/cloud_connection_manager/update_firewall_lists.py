@@ -1,7 +1,7 @@
 from aikido_zen.helpers.logging import logger
 
 
-def update_firewall_lists(connection_manager):
+def update_firewall_lists(connection_manager, config_updated_at=None):
     if not connection_manager.token or connection_manager.serverless:
         return
     try:
@@ -22,5 +22,7 @@ def update_firewall_lists(connection_manager):
                 return
 
         connection_manager.subscriptions.publish_firewall_lists(res)
+        if isinstance(config_updated_at, int):
+            connection_manager.firewall_lists_updated_at = config_updated_at
     except Exception as e:
         logger.debug("Exception in update_firewall_lists: %s", e)

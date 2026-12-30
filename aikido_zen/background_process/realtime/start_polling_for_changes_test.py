@@ -51,7 +51,6 @@ def test_serverless_environment(event_scheduler, caplog):
 
 
 def test_check_for_config_updates(event_scheduler):
-    calls = []
     config_updated_at = 0
 
     def mock_get_config_last_updated_at(token):
@@ -72,7 +71,7 @@ def test_check_for_config_updates(event_scheduler):
         connection_manager = make_connection_manager(
             update_service_config=lambda config: config_updates.append(config),
             token=Token("123"),
-            conf=MagicMock(last_updated_at=config_updated_at),
+            firewall_lists_updated_at=config_updated_at,
             serverless=None,
         )
 
@@ -88,7 +87,6 @@ def test_check_for_config_updates(event_scheduler):
 
         # Simulate a config update
         config_updated_at = 1
-        connection_manager.conf.last_updated_at = config_updated_at
         event_scheduler.run()
 
         assert config_updates == [
@@ -113,7 +111,7 @@ def test_api_error_handling(event_scheduler, caplog):
         connection_manager = make_connection_manager(
             update_service_config=lambda config: config_updates.append(config),
             token=Token("123"),
-            conf=MagicMock(last_updated_at=0),
+            firewall_lists_updated_at=0,
             serverless=None,
         )
 
@@ -135,7 +133,7 @@ def test_api_error_handling(event_scheduler, caplog):
 def test_sidequest_poll_does_not_wait_for_the_regular_config_fetch(event_scheduler):
     release = threading.Event()
     connection_manager = make_connection_manager(
-        token=Token("123"), conf=MagicMock(last_updated_at=0), serverless=None
+        token=Token("123"), firewall_lists_updated_at=0, serverless=None
     )
 
     with patch(
