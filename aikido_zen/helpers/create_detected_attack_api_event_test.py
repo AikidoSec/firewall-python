@@ -215,16 +215,56 @@ def test_url_in_the_event_has_the_query_string(source, req):
     assert event["request"]["route"] == "/read"
 
 
-def test_url_with_a_long_query_string_is_cut():
-    context = test_utils.generate_context(url="http://localhost/read")
-    context.query_string = "path=../secret&x=" + "a" * 3000
+@pytest.mark.parametrize(
+    "path, query, reported",
+    [
+        ("/items?sort=asc", "page=1", "/items%3Fsort=asc?page=1"),
+        ("/items", "sort=asc?page=1", "/items?sort=asc?page=1"),
+        ("/items#1", "", "/items%231"),
+    ],
+)
+def test_delimiters_in_the_decoded_path_are_escaped(path, query, reported):
+    context = test_utils.generate_context(url="http://localhost" + path)
+    context.query_string = query
     event = create_detected_attack_api_event(
-        attack={"payload": "../secret", "metadata": {}},
+        attack={"payload": "x", "metadata": {}},
+        context=context,
+        blocked=True,
+        stack=None,
+    )
+    assert event["request"]["url"] == "http://localhost" + reported
+
+
+@pytest.mark.parametrize(
+    "path, query",
+    [("/read", "x=" + "a" * 3000), ("/" + "a" * 3000, "")],
+    ids=["long query", "long path"],
+)
+def test_long_url_is_cut(path, query):
+    context = test_utils.generate_context(url="http://localhost" + path)
+    context.query_string = query
+    event = create_detected_attack_api_event(
+        attack={"payload": "x", "metadata": {}},
         context=context,
         blocked=True,
         stack=None,
     )
     assert len(event["request"]["url"]) == 2048
-    assert event["request"]["url"].startswith(
-        "http://localhost/read?path=../secret&x=a"
+
+
+def test_attack_is_reported_when_the_server_address_is_unknown():
+    req = {
+        "method": "GET",
+        "scheme": "http",
+        "server": None,
+        "path": "/read",
+        "query_string": b"path=../secret",
+        "headers": [],
+    }
+    event = create_detected_attack_api_event(
+        attack={"payload": "../secret", "metadata": {}},
+        context=Context(req=req, source="starlette"),
+        blocked=True,
+        stack=None,
     )
+    assert event["request"]["url"] is None
