@@ -24,16 +24,22 @@ def _full_dispatch_request_before(func, instance, args, kwargs):
     extract_query_from_flask_request_and_save_data(req)
 
 
-def _full_dispatch_request_after(func, instance, args, kwargs):
+@after
+def _full_dispatch_request_after(func, instance, args, kwargs, return_value):
+    if not hasattr(return_value, "status_code"):
+        return
+    funcs.request_handler(stage="post_response", status_code=return_value.status_code)
+
+
+def _handle_exception(func, instance, args, kwargs):
+    response = None
     try:
         response = func(*args, **kwargs)
-    except Exception:
-        # Flask creates the 500 response after this function, in handle_exception.
-        funcs.request_handler(stage="post_response", status_code=500)
-        raise
-    if hasattr(response, "status_code"):
-        funcs.request_handler(stage="post_response", status_code=response.status_code)
-    return response
+        return response
+    finally:
+        funcs.request_handler(
+            stage="post_response", status_code=getattr(response, "status_code", 0)
+        )
 
 
 @after
@@ -107,7 +113,9 @@ def patch(m):
     **Why?** full_dispatch_request gets called in the WSGI app. It gets called after all middleware. request_ctx is
     available, so we can extract data from it.
     (github src: https://github.com/pallets/flask/blob/bc143499cf1137a271a7cf75bdd3e16e43ede2f0/src/flask/app.py#L1529)
+    - patches: Flask.handle_exception (counts requests that crash)
     """
     patch_function(m, "Flask.__call__", _with_request_context)
     patch_function(m, "Flask.full_dispatch_request", _full_dispatch_request_before)
     patch_function(m, "Flask.full_dispatch_request", _full_dispatch_request_after)
+    patch_function(m, "Flask.handle_exception", _handle_exception)
