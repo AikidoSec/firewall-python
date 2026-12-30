@@ -40,6 +40,7 @@ class Context:
 
     def __init__(self, context_obj=None, body=None, req=None, source=None):
         self.is_behind_trusted_proxy = False
+        self.query_string = ""
         self.counted = False
         if context_obj:
             logger.debug("Creating Context instance based on dict object.")
@@ -155,6 +156,12 @@ class Context:
             "route": self.route,
             "url": self.url,
         }
+
+    def get_url_with_query(self):
+        if self.url and self.query_string:
+            # Aikido stores at most 2048 characters of a URL.
+            return f"{self.url}?{self.query_string}"[:2048]
+        return self.url
 
     def get_user_agent(self):
         return self.headers.get_header("USER_AGENT")

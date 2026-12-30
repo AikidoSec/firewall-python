@@ -307,3 +307,18 @@ def test_create_attack_wave_event_complex_metadata():
         assert samples[1]["method"] == "POST"
         assert samples[0]["url"] == "/complex"
         assert samples[1]["url"] == "/nested"
+
+
+def test_samples_that_do_not_fit_are_left_out():
+    import json
+
+    context = test_utils.generate_context(ip="198.51.100.24")
+    urls = ["/a?q=1", "/b?q=" + "x" * 3000, "/c?q=" + "x" * 3000]
+    samples = [{"method": "GET", "url": url} for url in urls]
+    with patch.object(
+        attack_wave_detector_store, "get_samples_for_ip", return_value=samples
+    ):
+        event = create_attack_wave_event(context)
+
+    sent = json.loads(event["attack"]["metadata"]["samples"])
+    assert [sample["url"] for sample in sent] == urls[:2]

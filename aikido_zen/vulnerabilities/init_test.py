@@ -183,7 +183,7 @@ def test_sql_injection_with_ipc(caplog, get_context, monkeypatch):
             "method": "GET",
             "route": "/hello",
             "source": "flask",
-            "url": "http://localhost:8080/hello",
+            "url": "http://localhost:8080/hello?user=JohnDoe&age=30&age=35",
             "userAgent": None,
         }
         del message.request["attack"]["stack"]  # Hard to test

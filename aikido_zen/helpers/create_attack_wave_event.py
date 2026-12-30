@@ -11,6 +11,9 @@ def create_attack_wave_event(context):
 
         samples = attack_wave_detector_store.get_samples_for_ip(context.remote_address)
         if samples:
+            # Cutting the JSON text would make it invalid, and Aikido rejects such an event.
+            while len(json.dumps(samples)) > 4096:
+                samples.pop()
             # Convert samples to JSON string, since metadata is a key-value store of strings.
             metadata["samples"] = json.dumps(samples)
 
