@@ -6,6 +6,13 @@ from aikido_zen.helpers.ip_matcher import IPMatcher
 from aikido_zen.helpers.match_endpoints import match_endpoints
 
 
+def to_punycode(hostname):
+    return ".".join(
+        label if label.isascii() else "xn--" + label.encode("punycode").decode()
+        for label in hostname.split(".")
+    )
+
+
 # noinspection PyAttributeOutsideInit
 class ServiceConfig:
     """Class holding the config of the connection_manager"""
@@ -167,9 +174,11 @@ class ServiceConfig:
         return feature in self.enabled_features
 
     def update_outbound_domains(self, domains):
-        self.outbound_domains = {
-            domain["hostname"]: domain["mode"] for domain in domains
-        }
+        rules = {domain["hostname"]: domain["mode"] for domain in domains}
+        # HTTP clients connect to the punycode spelling of names with special letters
+        for hostname in [name for name in rules if not name.isascii()]:
+            rules[to_punycode(hostname)] = rules[hostname]
+        self.outbound_domains = rules
 
     def set_block_new_outgoing_requests(self, value: bool):
         """Set whether to block new outgoing requests"""
