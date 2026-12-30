@@ -24,11 +24,16 @@ def _full_dispatch_request_before(func, instance, args, kwargs):
     extract_query_from_flask_request_and_save_data(req)
 
 
-@after
-def _full_dispatch_request_after(func, instance, args, kwargs, return_value):
-    if not hasattr(return_value, "status_code"):
-        return
-    funcs.request_handler(stage="post_response", status_code=return_value.status_code)
+def _full_dispatch_request_after(func, instance, args, kwargs):
+    try:
+        response = func(*args, **kwargs)
+    except Exception:
+        # Flask creates the 500 response after this function, in handle_exception.
+        funcs.request_handler(stage="post_response", status_code=500)
+        raise
+    if hasattr(response, "status_code"):
+        funcs.request_handler(stage="post_response", status_code=response.status_code)
+    return response
 
 
 @after

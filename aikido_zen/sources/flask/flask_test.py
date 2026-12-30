@@ -6,6 +6,7 @@ from unittest.mock import patch
 import aikido_zen.sources.flask
 from aikido_zen.background_process.ipc import IPCClient
 from aikido_zen.context import current_context, get_current_context
+from aikido_zen.storage.attack_wave_detector_store import attack_wave_detector_store
 from aikido_zen.thread.thread_cache import get_cache
 
 sample_environ = {
@@ -355,6 +356,29 @@ def test_only_a_request_that_is_not_blocked_is_counted():
     response = Client(app).get("/", environ_overrides={"REMOTE_ADDR": "1.2.3.4"})
     assert response.status_code == 403
     assert get_cache().stats.total_hits == 1
+    get_cache().reset()
+
+
+def test_scanner_requests_that_crash_the_view_report_an_attack_wave():
+    from flask import Flask
+    from werkzeug.test import Client
+
+    detector = attack_wave_detector_store._get_detector()
+    detector.suspicious_requests_map.clear()
+    detector.sent_events_map.clear()
+    get_cache().reset()
+    app = Flask(__name__)
+    app.config["PROPAGATE_EXCEPTIONS"] = True
+
+    @app.get("/pets/<name>")
+    def pet(name):
+        raise ValueError(name)
+
+    environ = {"REMOTE_ADDR": "198.51.100.23"}
+    for _ in range(15):
+        with pytest.raises(ValueError):
+            Client(app).get("/pets/backup.sql", environ_overrides=environ)
+    assert get_cache().stats.attack_waves_detected == 1
     get_cache().reset()
 
 
