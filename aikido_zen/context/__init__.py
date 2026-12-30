@@ -158,10 +158,13 @@ class Context:
         }
 
     def get_url_with_query(self):
-        if self.url and self.query_string:
-            # Aikido stores at most 2048 characters of a URL.
-            return f"{self.url}?{self.query_string}"[:2048]
-        return self.url
+        if not self.url:
+            return self.url
+        # The path is decoded, so a ? or # in it would look like the start of the query.
+        url = self.url.replace("?", "%3F").replace("#", "%23")
+        if self.query_string:
+            url = f"{url}?{self.query_string}"
+        return url[:2048]
 
     def get_user_agent(self):
         return self.headers.get_header("USER_AGENT")

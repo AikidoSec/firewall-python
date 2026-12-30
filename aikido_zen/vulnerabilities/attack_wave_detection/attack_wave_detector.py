@@ -70,21 +70,13 @@ class AttackWaveDetector:
     def track_sample(self, ip, context):
         samples = self.samples_map.get(ip) or []
 
-        if len(samples) > self.max_samples_per_ip:
+        if len(samples) >= self.max_samples_per_ip:
             return
 
-        url = context.get_url_with_query()
-        for existing_sample in samples:
-            method_same = existing_sample["method"] == context.method
-            url_same = existing_sample["url"] == url
-            if method_same and url_same:
-                return
+        sample = {"method": context.method, "url": context.get_url_with_query()}
+        if sample in samples:
+            return
 
-        samples.append(
-            {
-                "method": context.method,
-                "url": url,
-            }
-        )
+        samples.append(sample)
 
         self.samples_map.set(ip, samples)

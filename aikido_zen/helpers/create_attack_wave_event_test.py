@@ -108,61 +108,6 @@ def test_create_attack_wave_event_with_user():
         assert event["attack"]["metadata"] == {}
 
 
-def test_create_attack_wave_event_with_long_metadata():
-    """Test that metadata with long samples is truncated"""
-    context = test_utils.generate_context()
-
-    # Create samples with very long values
-    long_value = "x" * 5000
-    samples = [
-        {
-            "method": "GET",
-            "url": "/test" + long_value,  # Very long url
-        },
-    ]
-
-    # Mock the attack_wave_detector_store to return samples
-    with patch.object(
-        attack_wave_detector_store, "get_samples_for_ip", return_value=samples
-    ), patch.object(
-        attack_wave_detector_store, "clear_samples_for_ip", return_value=None
-    ):
-
-        event = create_attack_wave_event(context)
-
-        # The metadata should be truncated to 4096 characters
-        metadata_json = event["attack"]["metadata"]
-        assert len(metadata_json) <= 4096
-
-
-def test_create_attack_wave_event_with_multiple_long_metadata_fields():
-    """Test that metadata with multiple long sample fields is truncated"""
-    context = test_utils.generate_context()
-
-    # Create samples with very long values in multiple fields
-    long_value1 = "a" * 5000
-    long_value2 = "b" * 6000
-    samples = [
-        {
-            "method": "GET" + long_value1,
-            "url": "/test" + long_value2,
-        },
-    ]
-
-    # Mock the attack_wave_detector_store to return samples
-    with patch.object(
-        attack_wave_detector_store, "get_samples_for_ip", return_value=samples
-    ), patch.object(
-        attack_wave_detector_store, "clear_samples_for_ip", return_value=None
-    ):
-
-        event = create_attack_wave_event(context)
-
-        # The metadata should be truncated to 4096 characters
-        metadata_json = event["attack"]["metadata"]
-        assert len(metadata_json) <= 4096
-
-
 def test_create_attack_wave_event_request_data():
     """Test that request data is correctly extracted from context"""
     context = test_utils.generate_context(
@@ -313,12 +258,10 @@ def test_samples_that_do_not_fit_are_left_out():
     import json
 
     context = test_utils.generate_context(ip="198.51.100.24")
-    urls = ["/a?q=1", "/b?q=" + "x" * 3000, "/c?q=" + "x" * 3000]
-    samples = [{"method": "GET", "url": url} for url in urls]
+    samples = [{"method": "GET", "url": f"/{i}?q=" + "é" * 2000} for i in range(15)]
     with patch.object(
         attack_wave_detector_store, "get_samples_for_ip", return_value=samples
     ):
         event = create_attack_wave_event(context)
 
-    sent = json.loads(event["attack"]["metadata"]["samples"])
-    assert [sample["url"] for sample in sent] == urls[:2]
+    assert json.loads(event["attack"]["metadata"]["samples"]) == samples[:2]
