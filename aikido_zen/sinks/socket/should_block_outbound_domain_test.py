@@ -1,7 +1,9 @@
 import pytest
+from aikido_zen.context import current_context
 from aikido_zen.sinks.socket.should_block_outbound_domain import (
     should_block_outbound_domain,
 )
+from aikido_zen.test_utils import generate_and_set_context
 from aikido_zen.thread.thread_cache import get_cache
 
 
@@ -9,6 +11,7 @@ from aikido_zen.thread.thread_cache import get_cache
 def reset_cache():
     yield
     get_cache().reset()
+    current_context.set(None)
 
 
 @pytest.mark.parametrize(
@@ -66,3 +69,27 @@ def test_reports_one_hostname_for_all_spellings():
     assert get_cache().hostnames.as_array() == [
         {"hostname": "api.com", "port": 443, "hits": 3}
     ]
+
+
+def test_bypassed_ip_can_connect_to_any_domain():
+    config = get_cache().config
+    config.set_block_new_outgoing_requests(True)
+    config.set_bypassed_ips(["1.2.3.4"])
+
+    generate_and_set_context(ip="5.6.7.8")
+    assert should_block_outbound_domain("new.com", 443)
+
+    generate_and_set_context(ip="1.2.3.4")
+    assert not should_block_outbound_domain("new.com", 443)
+    assert get_cache().hostnames.as_array() == [
+        {"hostname": "new.com", "port": 443, "hits": 2}
+    ]
+
+
+def test_route_with_protection_off_can_connect_to_blocked_domain():
+    get_cache().config.set_block_new_outgoing_requests(True)
+    context = generate_and_set_context()
+    assert should_block_outbound_domain("new.com", 443)
+
+    context.protection_forced_off = True
+    assert not should_block_outbound_domain("new.com", 443)

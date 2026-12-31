@@ -55,7 +55,6 @@ jobs:
           config_propagation_delay: 15
           skip_tests: >-
             test-path-traversal,
-            test-outbound-domain-blocking,
             test-wave-attack,
             test-allowed-ip-for-routes,
             test-sidequest,
