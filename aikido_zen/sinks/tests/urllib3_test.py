@@ -75,6 +75,14 @@ def test_urllib3_stream_is_not_read_and_not_counted(provider):
     assert get_ai_stats() == []
 
 
+def test_urllib3_call_through_a_proxy_is_reported_under_its_own_origin(provider):
+    response = urllib3.ProxyManager(provider).request(
+        "POST", "http://llm.internal:8080/v1/responses", body=b"{}"
+    )
+    assert json.loads(response.data)["model"] == "gpt-4o-2024-08-06"
+    assert_counted_once("http://llm.internal:8080", "gpt-4o-2024-08-06", 20, 9)
+
+
 def test_urllib3_redirect_counts_once(provider):
     response = urllib3.PoolManager().request(
         "POST", provider + "/redirect/v1/chat/completions", body=b"{}"

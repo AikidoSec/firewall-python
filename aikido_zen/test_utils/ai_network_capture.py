@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
@@ -115,8 +115,8 @@ class ProviderHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
         request = json.loads(self.rfile.read(length) or b"{}")
-        path, _, query = self.path.partition("?")
-        path = unquote(path)
+        url = urlsplit(self.path)
+        path, query = unquote(url.path), url.query
         options = parse_qs(query, keep_blank_values=True)
 
         if query == "not-json":
