@@ -72,6 +72,10 @@ SEEN_ATTR = "_aikido_ai_seen"
 # Parsing makes a second, larger copy of the body inside the app's request.
 MAX_BODY_BYTES = 2 * 1024 * 1024
 
+# Far above any real count. The server rejects the whole heartbeat when a count, or the
+# sum of several, does not fit in 64 bits.
+MAX_TOKENS = 2**53 - 1
+
 
 def is_ai_network_capture_enabled():
     return is_feature_enabled("ai_network_capture")
@@ -114,6 +118,9 @@ def find_api(path, body):
         model = version if isinstance(version, str) and version else gemini.group(1)
         return model, body.get("usageMetadata"), GEMINI
     if path.endswith("/interactions"):
+        # Other APIs use this path too, so a Gemini interaction needs its usage.
+        if not isinstance(body.get("usage"), dict):
+            return None
         # An interaction run by an agent names the agent instead of a model.
         model = body.get("model") or body.get("agent")
         return model, body.get("usage"), GEMINI_INTERACTION
@@ -135,7 +142,7 @@ def count_tokens(usage, fields):
         value = usage
         for key in field.split("."):
             value = value.get(key) if isinstance(value, dict) else None
-        if isinstance(value, int) and value > 0:
+        if isinstance(value, int) and 0 < value <= MAX_TOKENS:
             total += value
     return total
 

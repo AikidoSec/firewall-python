@@ -341,6 +341,16 @@ def test_is_ai_request_path(path, expected):
             {"model": "m", "usage": {"prompt_tokens": -1, "completion_tokens": "7"}},
             ("m", 0, 0, 0, 0),
         ),
+        (
+            "/v1/chat/completions",
+            {
+                "model": "m",
+                "usage": {"prompt_tokens": 2**53, "completion_tokens": 2**53 - 1},
+            },
+            ("m", 0, 2**53 - 1, 0, 0),
+        ),
+        ("/v1beta/interactions", {"model": "m", "status": "in_progress"}, None),
+        ("/api/interactions", {"agent": "support", "usage": None}, None),
         ("/v1/chat/completions", {"usage": {"prompt_tokens": 1}}, None),
         ("/v1/chat/completions", {"model": ""}, None),
         ("/v1/chat/completions", {"model": 5}, None),
