@@ -221,14 +221,20 @@ def test_url_in_the_event_has_the_query_string(source, req):
         ("/items?sort=asc", "page=1", "/items%3Fsort=asc?page=1"),
         ("/items", "sort=asc?page=1", "/items?sort=asc?page=1"),
         ("/items#1", "", "/items%231"),
+        ("/items%3F1", "", "/items%253F1"),
     ],
 )
 def test_delimiters_in_the_decoded_path_are_escaped(path, query, reported):
-    context = test_utils.generate_context(url="http://localhost" + path)
-    context.query_string = query
+    req = {
+        "REQUEST_METHOD": "GET",
+        "wsgi.url_scheme": "http",
+        "HTTP_HOST": "localhost",
+        "PATH_INFO": path,
+        "QUERY_STRING": query,
+    }
     event = create_detected_attack_api_event(
         attack={"payload": "x", "metadata": {}},
-        context=context,
+        context=Context(req=req, source="flask"),
         blocked=True,
         stack=None,
     )
