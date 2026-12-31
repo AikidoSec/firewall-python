@@ -1,3 +1,4 @@
+from aikido_zen.helpers.ai_network_capture import BEDROCK_CONVERSE, count_tokens
 from aikido_zen.helpers.get_argument import get_argument
 from aikido_zen.helpers.on_ai_call import on_ai_call
 from aikido_zen.helpers.register_call import register_call
@@ -6,9 +7,7 @@ from aikido_zen.sinks import after, on_import, patch_function
 
 def get_tokens_from_converse(api_response):
     usage = api_response.get("usage", {})
-    input_tokens = usage.get("inputTokens", 0)
-    output_tokens = usage.get("outputTokens", 0)
-    return int(input_tokens), int(output_tokens)
+    return [count_tokens(usage, fields) for fields in BEDROCK_CONVERSE]
 
 
 def get_tokens_from_invoke_model(api_response):
@@ -35,13 +34,12 @@ def make_api_call_after(func, instance, args, kwargs, return_value):
     if not model_id:
         return None
 
-    input_tokens, output_tokens = (0, 0)
     if operation_name == "Converse":
-        input_tokens, output_tokens = get_tokens_from_converse(return_value)
-    elif operation_name == "InvokeModel":
-        input_tokens, output_tokens = get_tokens_from_invoke_model(return_value)
+        tokens = get_tokens_from_converse(return_value)
+    else:
+        tokens = get_tokens_from_invoke_model(return_value)
 
-    on_ai_call("bedrock", model_id, input_tokens, output_tokens)
+    on_ai_call("bedrock", model_id, *tokens)
 
 
 @on_import("botocore.client")

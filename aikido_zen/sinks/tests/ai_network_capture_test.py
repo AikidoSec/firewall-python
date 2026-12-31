@@ -189,21 +189,40 @@ print(json.dumps(get_cache().ai_stats.get_stats()))
     ]
 
 
-def test_boto3_bedrock_call_is_counted_by_the_botocore_sink_only(provider):
+@pytest.fixture
+def bedrock(provider):
     boto3 = pytest.importorskip("boto3")
-    client = boto3.client(
+    return boto3.client(
         "bedrock-runtime",
         region_name="us-east-1",
         endpoint_url=provider,
         aws_access_key_id="test",
         aws_secret_access_key="test",
     )
-    response = client.invoke_model(
+
+
+def test_boto3_bedrock_call_is_counted_by_the_botocore_sink_only(bedrock):
+    response = bedrock.invoke_model(
         modelId=BEDROCK_MODEL,
         body=json.dumps({"messages": HELLO}),
     )
     assert json.loads(response["body"].read())["model"] == "claude-sonnet-4-20250514"
     assert get_ai_stats() == [stats_row("bedrock", BEDROCK_MODEL, 0, 0)]
+
+
+def test_boto3_converse_reports_cached_tokens(bedrock):
+    bedrock.converse(
+        modelId=BEDROCK_MODEL, messages=[{"role": "user", "content": [{"text": "Hi"}]}]
+    )
+    assert [row["tokens"] for row in get_ai_stats()] == [
+        {
+            "input": 1548,
+            "output": 40,
+            "total": 1588,
+            "cacheRead": 1024,
+            "cacheWrite": 512,
+        }
+    ]
 
 
 @pytest.mark.parametrize("flag, patched", [(None, False), ("true", True)])

@@ -67,6 +67,18 @@ GEMINI_INTERACTION = {
         "total_thought_tokens": 3,
     },
 }
+BEDROCK_CONVERSE_CACHED = {
+    "output": {"message": {"role": "assistant", "content": [{"text": "Hi"}]}},
+    "stopReason": "end_turn",
+    "usage": {
+        "inputTokens": 12,
+        "outputTokens": 40,
+        "totalTokens": 1588,
+        "cacheReadInputTokens": 1024,
+        "cacheWriteInputTokens": 512,
+    },
+    "metrics": {"latencyMs": 5},
+}
 SSE_BODY = (
     b'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"gpt-4o-mini",'
     b'"choices":[{"index":0,"delta":{"content":"Hi"}}]}\n\n'
@@ -87,6 +99,7 @@ BODIES = {
     "/v1beta/models/gemini-2.5-flash:generateContent": GEMINI,
     "/v1beta/interactions": GEMINI_INTERACTION,
     "/model/" + BEDROCK_MODEL + "/invoke": MESSAGE,
+    "/model/" + BEDROCK_MODEL + "/converse": BEDROCK_CONVERSE_CACHED,
     "/model/" + INFERENCE_PROFILE_ARN + "/invoke": MESSAGE,
 }
 ENABLED_SINKS = set()
