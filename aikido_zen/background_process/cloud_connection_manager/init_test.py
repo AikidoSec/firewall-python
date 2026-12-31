@@ -1,3 +1,4 @@
+import json
 import weakref
 
 import pytest
@@ -185,18 +186,24 @@ def test_first_poll_after_a_failed_start_loads_the_config_and_firewall_lists():
     api = ReportingApiHTTP(None)
     api.report = MagicMock(return_value={"success": False, "error": "timeout"})
     api.fetch_firewall_lists = MagicMock(
-        return_value={
-            "success": True,
-            "blockedIPAddresses": [
-                {"source": "example", "description": "Example", "ips": ["1.2.3.4"]}
-            ],
-            "allowedIPAddresses": [],
-            "blockedUserAgents": "",
-        }
+        return_value=json.dumps(
+            {
+                "success": True,
+                "blockedIPAddresses": [
+                    {"source": "example", "description": "Example", "ips": ["1.2.3.4"]}
+                ],
+                "allowedIPAddresses": [],
+                "blockedUserAgents": "",
+            }
+        )
     )
     manager = CloudConnectionManager(None, api, Token("AIK_TOKEN_TEST"), None)
     worker = ThreadCache()
-    manager.subscriptions.publish_firewall_lists = worker.apply_firewall_lists
+    manager.subscriptions.publish_firewall_lists = (
+        lambda snapshot: worker.apply_firewall_lists(
+            json.loads(snapshot)["firewall_lists"]
+        )
+    )
 
     with patch(
         "aikido_zen.background_process.realtime.get_config_last_updated_at",

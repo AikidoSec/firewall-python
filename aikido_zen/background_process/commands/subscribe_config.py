@@ -19,12 +19,13 @@ class ConfigSubscriptions:
             self._config = snapshot
             self._changed.notify_all()
 
-    def publish_firewall_lists(self, lists):
-        snapshot = json.dumps({"firewall_lists": lists}).encode()
+    def has_firewall_lists(self, snapshot):
+        return snapshot == self._firewall_lists
+
+    def publish_firewall_lists(self, snapshot):
         with self._changed:
-            if snapshot != self._firewall_lists:
-                self._firewall_lists = snapshot
-                self._changed.notify_all()
+            self._firewall_lists = snapshot
+            self._changed.notify_all()
 
     def publish_sidequest(self, sidequest):
         snapshot = json.dumps({"sidequest": sidequest}).encode()

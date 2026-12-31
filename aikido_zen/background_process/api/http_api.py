@@ -30,16 +30,7 @@ class ReportingApiHTTP(ReportingApi):
         return self.to_api_response(res)
 
     def fetch_firewall_lists(self, token):
-        """
-        Fetches firewall lists from aikido's servers
-        If successful the current API returns :
-        - `allowedIPAddresses` : An array with iplist entries which are the only ones allowed
-        - `blockedIPAddresses` : An array with iplist entries that are blocked
-        - `monitoredIPAddresses` : An array with iplist entries that are counted but not blocked
-        - `blockedUserAgents` : A string with a simple regex to match user agents with
-        - `monitoredUserAgents` : A string with a simple regex to match monitored user agents with
-        - `userAgentDetails` : An array of {key, pattern}, to report which user agent matched
-        """
+        """Return the JSON text so unchanged lists can skip parsing."""
         try:
             res = requests.get(
                 self.reporting_url + "api/runtime/firewall/lists",
@@ -51,11 +42,11 @@ class ReportingApiHTTP(ReportingApi):
                 },
             )
         except TimeoutExceeded:
-            return {"success": False, "error": "timeout"}
+            return None
         except Exception as e:
             logger.error("Failed to fetch firewall lists: %s", str(e))
-            return {"success": False, "error": "unknown"}
-        return self.to_api_response(res)
+            return None
+        return res.text if res.status_code == 200 else None
 
     def fetch_sidequest_config(self, token):
         """Fetches whether Sidequest is enabled, and which client IPs it blocks"""
