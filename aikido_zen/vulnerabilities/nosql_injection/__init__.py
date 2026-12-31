@@ -71,11 +71,11 @@ def is_nan(value):
     return isinstance(value, float) and math.isnan(value)
 
 
-def is_equal(first, second):
+def is_equal(filter_value, user_value):
     """Like ==, but NaN equals NaN. Otherwise {"$ne": NaN} would never match."""
-    if first == second:
+    if filter_value == user_value:
         return True
-    stack = [(first, second)]
+    stack = [(filter_value, user_value)]
     while stack:
         first, second = stack.pop()
         if isinstance(first, list) and isinstance(second, list):
