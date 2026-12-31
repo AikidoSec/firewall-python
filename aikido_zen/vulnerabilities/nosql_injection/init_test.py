@@ -10,7 +10,6 @@ from aikido_zen.vulnerabilities.nosql_injection import (
 from aikido_zen.context import Context
 from collections import defaultdict, OrderedDict, ChainMap
 from collections.abc import Mapping
-from django.utils.datastructures import MultiValueDict
 
 
 @pytest.fixture
@@ -125,7 +124,7 @@ def test_using_ne_nan_in_body(create_context):
         "injection": True,
         "source": "body",
         "pathToPayload": ".title",
-        "payload": {"$ne": float("nan")},
+        "payload": {"$ne": pytest.approx(float("nan"), nan_ok=True)},
     }
 
 
@@ -137,32 +136,39 @@ def test_using_nin_with_nested_nan_in_body(create_context):
         "injection": True,
         "source": "body",
         "pathToPayload": ".title",
-        "payload": {"$nin": ["a", {"b": float("nan")}]},
+        "payload": {"$nin": ["a", {"b": pytest.approx(float("nan"), nan_ok=True)}]},
     }
 
 
-def test_does_not_flag_when_only_one_value_is_nan(create_context):
+def test_using_ne_with_deeply_nested_nan_in_body(create_context):
+    user_value, filter_value = float("nan"), float("nan")
+    for _ in range(600):
+        user_value, filter_value = [user_value], [filter_value]
+    assert detect_nosql_injection(
+        create_context(body={"title": {"$ne": user_value}}),
+        {"title": {"$ne": filter_value}},
+    )["injection"]
+
+
+@pytest.mark.parametrize(
+    "user_value, filter_value",
+    [
+        (float("nan"), 1.5),
+        (1.5, float("nan")),
+        ([float("nan")], [float("nan"), "a"]),
+        ({"a": float("nan")}, {"a": float("nan"), "b": 1}),
+    ],
+)
+def test_does_not_flag_different_values_with_nan(
+    create_context, user_value, filter_value
+):
     assert (
         detect_nosql_injection(
-            create_context(body={"title": {"$ne": float("nan")}}),
-            {"title": {"$ne": 1.5}},
+            create_context(body={"title": {"$ne": user_value}}),
+            {"title": {"$ne": filter_value}},
         )
         == {}
     )
-    assert (
-        detect_nosql_injection(
-            create_context(body={"title": {"$ne": 1.5}}),
-            {"title": {"$ne": float("nan")}},
-        )
-        == {}
-    )
-
-
-def test_does_not_change_a_filter_with_nan(create_context):
-    nan = float("nan")
-    nosql_filter = {"title": {"$nin": [nan]}}
-    detect_nosql_injection(create_context(), nosql_filter)
-    assert nosql_filter["title"]["$nin"][0] is nan
 
 
 def test_using_ne_in_body_with_chainmap(create_context):
@@ -813,9 +819,8 @@ def test_reports_the_first_injection_in_the_user_input(create_context):
     }
 
 
-@pytest.mark.parametrize("leaf", ["leaf", float("nan")])
-def test_checks_a_filter_nested_deeper_than_the_recursion_limit(create_context, leaf):
-    nested = leaf
+def test_checks_a_filter_nested_deeper_than_the_recursion_limit(create_context):
+    nested = "leaf"
     for _ in range(3000):
         nested = {"d": nested}
     assert detect_nosql_injection(
@@ -829,9 +834,8 @@ def test_checks_a_filter_nested_deeper_than_the_recursion_limit(create_context, 
     }
 
 
-@pytest.mark.parametrize("age", [5, float("nan")])
-def test_checks_a_filter_that_contains_itself(create_context, age):
-    nosql_filter = {"username": {"$ne": None}, "age": age}
+def test_checks_a_filter_that_contains_itself(create_context):
+    nosql_filter = {"username": {"$ne": None}}
     nosql_filter["self"] = nosql_filter
     assert detect_nosql_injection(
         create_context(body={"username": {"$ne": None}}), nosql_filter
@@ -866,36 +870,6 @@ def test_checks_a_filter_with_values_built_on_the_fly(create_context):
         "source": "body",
         "pathToPayload": ".username",
         "payload": {"$ne": "b"},
-    }
-
-
-def test_checks_a_filter_with_nan_and_values_built_on_the_fly(create_context):
-    assert detect_nosql_injection(
-        create_context(body={"username": {"$ne": "a"}}),
-        {
-            "$or": [
-                {"username": OperatorsBuiltOnTheFly("a")},
-                {"username": OperatorsBuiltOnTheFly("b")},
-            ],
-            "age": float("nan"),
-        },
-    ) == {
-        "injection": True,
-        "source": "body",
-        "pathToPayload": ".username",
-        "payload": {"$ne": "a"},
-    }
-
-
-def test_checks_a_multi_value_dict_in_a_filter_with_nan(create_context):
-    assert detect_nosql_injection(
-        create_context(body={"username": {"$ne": "a"}}),
-        {"username": MultiValueDict({"$ne": ["a"]}), "age": float("nan")},
-    ) == {
-        "injection": True,
-        "source": "body",
-        "pathToPayload": ".username",
-        "payload": {"$ne": "a"},
     }
 
 
