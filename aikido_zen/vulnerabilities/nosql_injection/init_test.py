@@ -812,8 +812,9 @@ def test_reports_the_first_injection_in_the_user_input(create_context):
     }
 
 
-def test_checks_a_filter_nested_deeper_than_the_recursion_limit(create_context):
-    nested = "leaf"
+@pytest.mark.parametrize("leaf", ["leaf", float("nan")])
+def test_checks_a_filter_nested_deeper_than_the_recursion_limit(create_context, leaf):
+    nested = leaf
     for _ in range(3000):
         nested = {"d": nested}
     assert detect_nosql_injection(
@@ -827,8 +828,9 @@ def test_checks_a_filter_nested_deeper_than_the_recursion_limit(create_context):
     }
 
 
-def test_checks_a_filter_that_contains_itself(create_context):
-    nosql_filter = {"username": {"$ne": None}}
+@pytest.mark.parametrize("age", [5, float("nan")])
+def test_checks_a_filter_that_contains_itself(create_context, age):
+    nosql_filter = {"username": {"$ne": None}, "age": age}
     nosql_filter["self"] = nosql_filter
     assert detect_nosql_injection(
         create_context(body={"username": {"$ne": None}}), nosql_filter
@@ -863,6 +865,24 @@ def test_checks_a_filter_with_values_built_on_the_fly(create_context):
         "source": "body",
         "pathToPayload": ".username",
         "payload": {"$ne": "b"},
+    }
+
+
+def test_checks_a_filter_with_nan_and_values_built_on_the_fly(create_context):
+    assert detect_nosql_injection(
+        create_context(body={"username": {"$ne": "a"}}),
+        {
+            "$or": [
+                {"username": OperatorsBuiltOnTheFly("a")},
+                {"username": OperatorsBuiltOnTheFly("b")},
+            ],
+            "age": float("nan"),
+        },
+    ) == {
+        "injection": True,
+        "source": "body",
+        "pathToPayload": ".username",
+        "payload": {"$ne": "a"},
     }
 
 
