@@ -10,6 +10,7 @@ from aikido_zen.vulnerabilities.nosql_injection import (
 from aikido_zen.context import Context
 from collections import defaultdict, OrderedDict, ChainMap
 from collections.abc import Mapping
+from django.utils.datastructures import MultiValueDict
 
 
 @pytest.fixture
@@ -878,6 +879,18 @@ def test_checks_a_filter_with_nan_and_values_built_on_the_fly(create_context):
             ],
             "age": float("nan"),
         },
+    ) == {
+        "injection": True,
+        "source": "body",
+        "pathToPayload": ".username",
+        "payload": {"$ne": "a"},
+    }
+
+
+def test_checks_a_multi_value_dict_in_a_filter_with_nan(create_context):
+    assert detect_nosql_injection(
+        create_context(body={"username": {"$ne": "a"}}),
+        {"username": MultiValueDict({"$ne": ["a"]}), "age": float("nan")},
     ) == {
         "injection": True,
         "source": "body",
