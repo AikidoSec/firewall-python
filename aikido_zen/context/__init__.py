@@ -161,7 +161,7 @@ class Context:
         if not self.url:
             return self.url
         # The path is decoded, so a ? or # in it would look like the start of the query.
-        url = self.url.replace("?", "%3F").replace("#", "%23")
+        url = self.url.replace("%", "%25").replace("?", "%3F").replace("#", "%23")
         if self.query_string:
             url = f"{url}?{self.query_string}"
         return url[:2048]
