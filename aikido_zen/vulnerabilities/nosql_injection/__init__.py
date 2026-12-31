@@ -3,6 +3,7 @@ init.py file for the module to detect NoSQL Injections
 """
 
 import json
+import math
 from aikido_zen.helpers.is_mapping import is_mapping
 from aikido_zen.helpers.build_path_to_payload import build_path_to_payload
 from aikido_zen.helpers.try_decode_as_jwt import try_decode_as_jwt
@@ -10,6 +11,19 @@ from aikido_zen.context import UINPUT_SOURCES
 
 # Deeper input would overflow the stack and let the request through unchecked.
 MAX_TRAVERSAL_DEPTH = 64
+
+
+class AnyNaN(float):
+    """Equals any NaN. A plain NaN never does, so {"$ne": NaN} would never match."""
+
+    def __eq__(self, other):
+        return isinstance(other, float) and math.isnan(other)
+
+    def __ne__(self, other):
+        return not self == other
+
+
+ANY_NAN = AnyNaN("nan")
 
 
 def match_filter_parts_in_user(user_input, filter_parts, path_to_payload=None):
@@ -80,6 +94,14 @@ def is_user_operators_subset_of(user_operators, filter_operators):
     return has_keys
 
 
+def replace_nan(value):
+    if is_mapping(value):
+        return {key: replace_nan(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [replace_nan(item) for item in value]
+    return ANY_NAN if ANY_NAN == value else value
+
+
 def collect_filter_parts_with_operators(nosql_filter):
     """
     This collects the parts in the filter that have NoSQL operators (e.g. $)
@@ -91,6 +113,8 @@ def collect_filter_parts_with_operators(nosql_filter):
         part_of_filter = stack.pop()
         part_is_mapping = is_mapping(part_of_filter)
         if not part_is_mapping and not isinstance(part_of_filter, list):
+            if ANY_NAN == part_of_filter and part_of_filter is not ANY_NAN:
+                return collect_filter_parts_with_operators(replace_nan(nosql_filter))
             continue
         if id(part_of_filter) in visited:
             continue

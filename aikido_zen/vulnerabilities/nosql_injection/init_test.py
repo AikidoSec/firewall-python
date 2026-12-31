@@ -116,6 +116,54 @@ def test_using_ne_in_body(create_context):
     }
 
 
+def test_using_ne_nan_in_body(create_context):
+    assert detect_nosql_injection(
+        create_context(body={"title": {"$ne": float("nan")}}),
+        {"title": {"$ne": float("nan")}},
+    ) == {
+        "injection": True,
+        "source": "body",
+        "pathToPayload": ".title",
+        "payload": {"$ne": float("nan")},
+    }
+
+
+def test_using_nin_with_nested_nan_in_body(create_context):
+    assert detect_nosql_injection(
+        create_context(body={"title": {"$nin": ["a", {"b": float("nan")}]}}),
+        {"title": {"$nin": ["a", {"b": float("nan")}]}},
+    ) == {
+        "injection": True,
+        "source": "body",
+        "pathToPayload": ".title",
+        "payload": {"$nin": ["a", {"b": float("nan")}]},
+    }
+
+
+def test_does_not_flag_when_only_one_value_is_nan(create_context):
+    assert (
+        detect_nosql_injection(
+            create_context(body={"title": {"$ne": float("nan")}}),
+            {"title": {"$ne": 1.5}},
+        )
+        == {}
+    )
+    assert (
+        detect_nosql_injection(
+            create_context(body={"title": {"$ne": 1.5}}),
+            {"title": {"$ne": float("nan")}},
+        )
+        == {}
+    )
+
+
+def test_does_not_change_a_filter_with_nan(create_context):
+    nan = float("nan")
+    nosql_filter = {"title": {"$nin": [nan]}}
+    detect_nosql_injection(create_context(), nosql_filter)
+    assert nosql_filter["title"]["$nin"][0] is nan
+
+
 def test_using_ne_in_body_with_chainmap(create_context):
     assert detect_nosql_injection(
         create_context(body={"title": {"$ne": None}}),
