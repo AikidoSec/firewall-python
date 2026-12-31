@@ -13,19 +13,6 @@ from aikido_zen.context import UINPUT_SOURCES
 MAX_TRAVERSAL_DEPTH = 64
 
 
-class AnyNaN(float):
-    """Equals any NaN. A plain NaN never does, so {"$ne": NaN} would never match."""
-
-    def __eq__(self, other):
-        return isinstance(other, float) and math.isnan(other)
-
-    def __ne__(self, other):
-        return not self == other
-
-
-ANY_NAN = AnyNaN("nan")
-
-
 def match_filter_parts_in_user(user_input, filter_parts, path_to_payload=None):
     """
     This tries to match one of the filter parts to a part in user input
@@ -80,6 +67,30 @@ def remove_keys_that_dont_start_with_dollar_sign(nosql_filter):
     return {key: value for key, value in nosql_filter.items() if key.startswith("$")}
 
 
+def is_nan(value):
+    return isinstance(value, float) and math.isnan(value)
+
+
+def is_equal(first, second):
+    """Like ==, but NaN equals NaN. Otherwise {"$ne": NaN} would never match."""
+    if first == second:
+        return True
+    stack = [(first, second)]
+    while stack:
+        first, second = stack.pop()
+        if isinstance(first, list) and isinstance(second, list):
+            if len(first) != len(second):
+                return False
+            stack.extend(zip(first, second))
+        elif is_mapping(first) and is_mapping(second):
+            if first.keys() != second.keys():
+                return False
+            stack.extend((first[key], second[key]) for key in first)
+        elif first != second and not (is_nan(first) and is_nan(second)):
+            return False
+    return True
+
+
 def is_user_operators_subset_of(user_operators, filter_operators):
     """
     Returns True if every operator in user_operators is present in filter_operators
@@ -88,29 +99,10 @@ def is_user_operators_subset_of(user_operators, filter_operators):
     """
     has_keys = False
     for key, value in user_operators.items():
-        if key not in filter_operators or filter_operators[key] != value:
+        if key not in filter_operators or not is_equal(filter_operators[key], value):
             return False
         has_keys = True
     return has_keys
-
-
-def replace_nan(nosql_filter):
-    root = [nosql_filter]
-    stack = [root]
-    visited = {}
-    while stack:
-        part = stack.pop()
-        for key, value in part.items() if is_mapping(part) else enumerate(part):
-            if ANY_NAN == value:
-                part[key] = ANY_NAN
-            elif is_mapping(value) or isinstance(value, list):
-                if id(value) not in visited:
-                    copy = dict(value.items()) if is_mapping(value) else list(value)
-                    # Keeps the object alive, so a later value can't reuse its id.
-                    visited[id(value)] = (value, copy)
-                    stack.append(copy)
-                part[key] = visited[id(value)][1]
-    return root[0]
 
 
 def collect_filter_parts_with_operators(nosql_filter):
@@ -124,8 +116,6 @@ def collect_filter_parts_with_operators(nosql_filter):
         part_of_filter = stack.pop()
         part_is_mapping = is_mapping(part_of_filter)
         if not part_is_mapping and not isinstance(part_of_filter, list):
-            if ANY_NAN == part_of_filter and part_of_filter is not ANY_NAN:
-                return collect_filter_parts_with_operators(replace_nan(nosql_filter))
             continue
         if id(part_of_filter) in visited:
             continue
