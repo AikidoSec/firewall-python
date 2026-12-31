@@ -94,12 +94,23 @@ def is_user_operators_subset_of(user_operators, filter_operators):
     return has_keys
 
 
-def replace_nan(value):
-    if is_mapping(value):
-        return {key: replace_nan(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [replace_nan(item) for item in value]
-    return ANY_NAN if ANY_NAN == value else value
+def replace_nan(nosql_filter):
+    root = [nosql_filter]
+    stack = [root]
+    visited = {}
+    while stack:
+        part = stack.pop()
+        for key, value in part.items() if is_mapping(part) else enumerate(part):
+            if ANY_NAN == value:
+                part[key] = ANY_NAN
+            elif is_mapping(value) or isinstance(value, list):
+                if id(value) not in visited:
+                    copy = dict(value) if is_mapping(value) else list(value)
+                    # Keeps the object alive, so a later value can't reuse its id.
+                    visited[id(value)] = (value, copy)
+                    stack.append(copy)
+                part[key] = visited[id(value)][1]
+    return root[0]
 
 
 def collect_filter_parts_with_operators(nosql_filter):
