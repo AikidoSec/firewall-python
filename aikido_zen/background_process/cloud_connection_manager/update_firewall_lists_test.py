@@ -1,3 +1,4 @@
+import json
 from unittest.mock import Mock
 
 import pytest
@@ -28,9 +29,13 @@ def worker():
 @pytest.fixture
 def connection_manager(worker, lists):
     api = Mock()
-    api.fetch_firewall_lists.return_value = lists
+    api.fetch_firewall_lists.side_effect = lambda token: json.dumps(lists)
     manager = CloudConnectionManager(False, api, "valid_token", False)
-    manager.subscriptions.publish_firewall_lists = worker.apply_firewall_lists
+    manager.subscriptions.publish_firewall_lists = (
+        lambda snapshot: worker.apply_firewall_lists(
+            json.loads(snapshot)["firewall_lists"]
+        )
+    )
     return manager
 
 
@@ -213,7 +218,9 @@ def test_skip_fetch_without_token_or_in_serverless_mode(
     connection_manager.api.fetch_firewall_lists.assert_not_called()
 
 
-@pytest.mark.parametrize("failure", [{"success": False}, Exception("API error")])
+@pytest.mark.parametrize(
+    "failure", [None, json.dumps({"success": False}), Exception("API error")]
+)
 def test_failed_fetch_keeps_current_lists(connection_manager, worker, failure):
     update_firewall_lists(connection_manager)
     current = worker.firewall_lists
@@ -244,7 +251,9 @@ def monitored_lists():
 def test_update_firewall_lists_monitored_lists(
     connection_manager, worker, monitored_lists
 ):
-    connection_manager.api.fetch_firewall_lists.return_value = monitored_lists
+    connection_manager.api.fetch_firewall_lists.side_effect = lambda token: json.dumps(
+        monitored_lists
+    )
     update_firewall_lists(connection_manager)
     firewall_lists = worker.firewall_lists
 
@@ -273,7 +282,9 @@ def test_update_firewall_lists_without_monitored_lists(connection_manager, worke
 def test_update_firewall_lists_invalid_monitored_user_agents(
     connection_manager, worker, monitored_lists
 ):
-    connection_manager.api.fetch_firewall_lists.return_value = monitored_lists
+    connection_manager.api.fetch_firewall_lists.side_effect = lambda token: json.dumps(
+        monitored_lists
+    )
     monitored_lists["monitoredUserAgents"] = "[abc"
     update_firewall_lists(connection_manager)
     firewall_lists = worker.firewall_lists
@@ -295,7 +306,9 @@ def test_update_firewall_lists_drops_a_monitored_list_that_fails_to_build(
             None if networks == b"9.9.9.9" else real_create(networks, size)
         ),
     )
-    connection_manager.api.fetch_firewall_lists.return_value = monitored_lists
+    connection_manager.api.fetch_firewall_lists.side_effect = lambda token: json.dumps(
+        monitored_lists
+    )
     update_firewall_lists(connection_manager)
 
     firewall_lists = worker.firewall_lists
@@ -311,7 +324,9 @@ def test_update_firewall_lists_drops_a_monitored_list_that_fails_to_build(
 def test_update_firewall_lists_skips_invalid_monitored_networks(
     connection_manager, worker, caplog, monitored_lists
 ):
-    connection_manager.api.fetch_firewall_lists.return_value = monitored_lists
+    connection_manager.api.fetch_firewall_lists.side_effect = lambda token: json.dumps(
+        monitored_lists
+    )
     monitored_lists["monitoredIPAddresses"][0]["ips"] = ["9.9.9.9", "not-a-network"]
     update_firewall_lists(connection_manager)
 
@@ -323,7 +338,9 @@ def test_update_firewall_lists_skips_invalid_monitored_networks(
 def test_update_firewall_lists_skips_a_monitored_entry_that_is_not_an_object(
     connection_manager, worker, monitored_lists
 ):
-    connection_manager.api.fetch_firewall_lists.return_value = monitored_lists
+    connection_manager.api.fetch_firewall_lists.side_effect = lambda token: json.dumps(
+        monitored_lists
+    )
     monitored_lists["monitoredIPAddresses"].insert(0, None)
     update_firewall_lists(connection_manager)
     firewall_lists = worker.firewall_lists

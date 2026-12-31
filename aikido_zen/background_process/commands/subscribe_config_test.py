@@ -1,6 +1,6 @@
 import json
 from multiprocessing.connection import Pipe
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from ..cloud_connection_manager import CloudConnectionManager
 
@@ -44,7 +44,7 @@ def test_workers_receive_lists_before_settings_and_only_when_changed():
         "allowedIPAddresses": [],
         "blockedUserAgents": "BadBot",
     }
-    api.fetch_firewall_lists.return_value = lists
+    api.fetch_firewall_lists.return_value = json.dumps(lists)
     manager.update_firewall_lists()
     with subscribe(manager) as worker:
         initial = receive(worker)
@@ -55,15 +55,48 @@ def test_workers_receive_lists_before_settings_and_only_when_changed():
         manager.update_service_config({"success": True})
         assert receive(worker) == manager.conf.to_dict()
 
-        api.fetch_firewall_lists.return_value = {"success": False}
+        api.fetch_firewall_lists.return_value = json.dumps({"success": False})
         manager.update_firewall_lists()
         with subscribe(manager) as late:
             assert receive(late) == initial
             assert receive(late) == manager.conf.to_dict()
 
-        api.fetch_firewall_lists.return_value = {**lists, "blockedIPAddresses": []}
+        api.fetch_firewall_lists.return_value = json.dumps(
+            {**lists, "blockedIPAddresses": []}
+        )
         manager.update_firewall_lists()
         assert receive(worker)["firewall_lists"]["blockedIPAddresses"] == []
+
+
+def test_identical_lists_skip_parsing_and_advance_the_version():
+    api = Mock()
+    manager = CloudConnectionManager(False, api, "test-token", None)
+    lists = {
+        "success": True,
+        "blockedIPAddresses": [{"ips": ["1.2.3.4"], "description": "100% café"}],
+        "allowedIPAddresses": [],
+        "blockedUserAgents": "BadBot",
+    }
+    api.fetch_firewall_lists.return_value = json.dumps(lists, ensure_ascii=False)
+    manager.update_firewall_lists(1)
+
+    with patch("json.loads", wraps=json.loads) as parse:
+        manager.update_firewall_lists(2)
+        parse.assert_not_called()
+    assert manager.firewall_lists_updated_at == 2
+
+    api.fetch_firewall_lists.return_value = '{"success":'
+    manager.update_firewall_lists(3)
+    assert manager.firewall_lists_updated_at == 2
+    with subscribe(manager) as worker:
+        assert receive(worker) == {"firewall_lists": lists}
+        assert receive(worker) is None
+
+        lists["blockedUserAgents"] = "NewBot"
+        api.fetch_firewall_lists.return_value = json.dumps(lists, ensure_ascii=False)
+        manager.update_firewall_lists(3)
+        assert manager.firewall_lists_updated_at == 3
+        assert receive(worker) == {"firewall_lists": lists}
 
 
 def test_workers_receive_sidequest_ips_before_settings_and_only_when_changed():

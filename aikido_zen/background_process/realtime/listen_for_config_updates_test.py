@@ -29,12 +29,14 @@ def connection_manager():
 @pytest.fixture
 def manager():
     api = MagicMock()
-    api.fetch_firewall_lists.return_value = {
-        "success": True,
-        "blockedIPAddresses": [],
-        "allowedIPAddresses": [],
-        "blockedUserAgents": "",
-    }
+    api.fetch_firewall_lists.return_value = json.dumps(
+        {
+            "success": True,
+            "blockedIPAddresses": [],
+            "allowedIPAddresses": [],
+            "blockedUserAgents": "",
+        }
+    )
     return CloudConnectionManager(False, api, Token("123"), False)
 
 
@@ -289,7 +291,10 @@ def test_sse_and_poll_refresh_the_same_version_once(manager, first):
     assert manager.conf.revision == 1
 
 
-@pytest.mark.parametrize("failure", [{"success": False}, {"success": True}, OSError()])
+@pytest.mark.parametrize(
+    "failure",
+    [json.dumps({"success": False}), json.dumps({"success": True}), OSError()],
+)
 def test_failed_list_refresh_is_retried_by_poll(manager, failure):
     fetch = manager.api.fetch_firewall_lists
     fetch.side_effect = [failure, fetch.return_value]

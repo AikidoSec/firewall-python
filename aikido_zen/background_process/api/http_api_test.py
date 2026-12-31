@@ -1,3 +1,6 @@
+import json
+from unittest.mock import Mock, patch
+
 import pytest
 from aikido_zen.background_process.api.http_api import ReportingApiHTTP
 
@@ -48,9 +51,17 @@ def test_report_local_timeout():
     assert response == {"success": False, "error": "timeout"}
 
 
+@pytest.mark.parametrize("status", [401, 429, 500])
+def test_firewall_lists_ignore_error_bodies(status):
+    api = ReportingApiHTTP("http://localhost:5050/")
+    response = Mock(status_code=status, text='{"success": true}')
+    with patch("aikido_zen.background_process.requests.get", return_value=response):
+        assert api.fetch_firewall_lists("token") is None
+
+
 def test_local_gzip():
     api = ReportingApiHTTP("http://localhost:5050/")
-    response = api.fetch_firewall_lists("token")
+    response = json.loads(api.fetch_firewall_lists("token"))
 
     assert response == {
         "success": True,
