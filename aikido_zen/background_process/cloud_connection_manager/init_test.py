@@ -71,6 +71,16 @@ def test_cloud_connection_manager_empty_serverless():
         CloudConnectionManager(block, api, token, serverless)
 
 
+def test_invalid_config_is_logged_and_does_not_raise(
+    setup_cloud_connection_manager, caplog
+):
+    setup_cloud_connection_manager.update_service_config(
+        {"success": True, "endpoints": None}
+    )
+
+    assert "Failed to update the service config" in caplog.text
+
+
 @patch("aikido_zen.background_process.cloud_connection_manager.on_start")
 @patch(
     "aikido_zen.background_process.cloud_connection_manager.start_polling_for_changes"

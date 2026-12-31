@@ -86,7 +86,11 @@ class CloudConnectionManager:
 
     def update_service_config(self, res):
         """Update configuration based on the server's response"""
-        return update_service_config(self, res)
+        try:
+            update_service_config(self, res)
+        except Exception as e:
+            # Raising here would stop the thread that reports attacks.
+            logger.error("Failed to update the service config : %s", e)
 
     def update_firewall_lists(self, config_updated_at=None):
         update_firewall_lists(self, config_updated_at)
