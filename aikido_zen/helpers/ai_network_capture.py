@@ -51,6 +51,8 @@ BEDROCK_CONVERSE = TokenFields(
 
 AI_PATH_ENDINGS = (
     "/chat/completions",
+    "/agents/completions",
+    "/fim/completions",
     "/responses",
     "/v1/messages",
     ":generateContent",
@@ -106,7 +108,8 @@ def parse_ai_response(path, body):
 
 def find_api(path, body):
     """(model, usage, TokenFields) of the API that the path belongs to, or None."""
-    if path.endswith("/chat/completions"):
+    # Mistral's agents and FIM APIs answer in the chat completions format.
+    if path.endswith(("/chat/completions", "/agents/completions", "/fim/completions")):
         return body.get("model"), body.get("usage"), CHAT_COMPLETIONS
     if path.endswith("/responses"):
         return body.get("model"), body.get("usage"), RESPONSES

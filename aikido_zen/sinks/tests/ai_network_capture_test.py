@@ -142,28 +142,36 @@ def test_only_a_response_up_to_the_size_limit_is_counted(provider, pad, counted)
     assert sum(s["calls"] for s in get_ai_stats()) == counted
 
 
+MISTRAL = 'client = mistralai.Mistral(api_key="test", server_url=url + "/mistral")\n'
 SDK_CALLS = {
     "openai": 'client = openai.OpenAI(api_key="test", base_url=url + "/v1", max_retries=0)\n'
     'client.chat.completions.create(model="gpt-4o-mini", messages=HELLO)',
     "anthropic": 'client = anthropic.Anthropic(api_key="test", base_url=url, max_retries=0)\n'
     'client.messages.create(model="claude-sonnet-4", max_tokens=5, messages=HELLO)',
-    "mistralai": 'client = mistralai.Mistral(api_key="test", server_url=url + "/mistral")\n'
-    'client.chat.complete(model="mistral-small-latest", messages=HELLO)',
+    "mistralai": MISTRAL
+    + 'client.chat.complete(model="mistral-small-latest", messages=HELLO)',
+    "mistralai.agents": MISTRAL
+    + 'client.agents.complete(agent_id="agent", messages=HELLO)',
+    "mistralai.fim": MISTRAL
+    + 'client.fim.complete(model="codestral-latest", prompt="def f():")',
 }
 
 
 @pytest.mark.parametrize(
-    "sdk, model, input_tokens, output_tokens",
+    "call, model, input_tokens, output_tokens",
     [
         ("openai", "gpt-4o-mini-2024-07-18", 11, 7),
         ("anthropic", "claude-sonnet-4-20250514", 21, 12),
         ("mistralai", "mistral-small-latest", 11, 7),
+        ("mistralai.agents", "mistral-small-latest", 11, 7),
+        ("mistralai.fim", "mistral-small-latest", 11, 7),
     ],
 )
 @pytest.mark.parametrize("flag", [None, "true"])
 def test_an_sdk_call_is_counted_once(
-    provider, flag, sdk, model, input_tokens, output_tokens
+    provider, flag, call, model, input_tokens, output_tokens
 ):
+    sdk = call.split(".")[0]
     pytest.importorskip(sdk)
     script = f"""
 import json, sys
@@ -172,7 +180,7 @@ from aikido_zen.thread.thread_cache import get_cache
 
 url = sys.argv[1]
 HELLO = {HELLO!r}
-{SDK_CALLS[sdk]}
+{SDK_CALLS[call]}
 print(json.dumps(get_cache().ai_stats.get_stats()))
 """
     reported_by = provider if flag else sdk

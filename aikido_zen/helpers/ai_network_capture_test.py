@@ -242,6 +242,8 @@ def inspect(body, path="/v1/chat/completions", method="POST", status=200, **kwar
     [
         ("/v1/chat/completions", True),
         ("/proxy/v1/chat/completions", True),
+        ("/v1/agents/completions", True),
+        ("/v1/fim/completions", True),
         ("/v1/responses", True),
         ("/v1/messages", True),
         ("/v1beta/models/gemini-2.5-flash:generateContent", True),

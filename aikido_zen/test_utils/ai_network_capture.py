@@ -82,6 +82,8 @@ BODIES = {
     "/openai/v1/chat/completions": CHAT_COMPLETION,
     "/openai/deployments/gpt-4o-mini/chat/completions": CHAT_COMPLETION,
     "/mistral/v1/chat/completions": MISTRAL_CHAT_COMPLETION,
+    "/mistral/v1/agents/completions": MISTRAL_CHAT_COMPLETION,
+    "/mistral/v1/fim/completions": MISTRAL_CHAT_COMPLETION,
     "/v1beta/models/gemini-2.5-flash:generateContent": GEMINI,
     "/v1beta/interactions": GEMINI_INTERACTION,
     "/model/" + BEDROCK_MODEL + "/invoke": MESSAGE,
