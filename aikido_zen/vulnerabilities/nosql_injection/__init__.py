@@ -105,7 +105,7 @@ def replace_nan(nosql_filter):
                 part[key] = ANY_NAN
             elif is_mapping(value) or isinstance(value, list):
                 if id(value) not in visited:
-                    copy = dict(value) if is_mapping(value) else list(value)
+                    copy = dict(value.items()) if is_mapping(value) else list(value)
                     # Keeps the object alive, so a later value can't reuse its id.
                     visited[id(value)] = (value, copy)
                     stack.append(copy)
