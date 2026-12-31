@@ -276,16 +276,16 @@ def test_extract_strings_from_user_input_cached_with_context_no_cache(mock_conte
 
             # Assert
             assert result == {"input1": "value1", "input2": "value2"}
-            assert mock_context.parsed_userinput["source1"] == result
+            assert mock_context.parsed_userinput["source1"] == (obj, result)
 
 
 def test_extract_strings_from_user_input_cached_with_context_cache_hit(mock_context):
     # Arrange
     obj = "some input object"
-    mock_context.parsed_userinput["source1"] = {
-        "input1": "cached_value1",
-        "input2": "cached_value2",
-    }
+    mock_context.parsed_userinput["source1"] = (
+        obj,
+        {"input1": "cached_value1", "input2": "cached_value2"},
+    )
     with patch("aikido_zen.context.get_current_context", return_value=mock_context):
         # Act
         result = extract_strings_from_user_input_cached(obj, "source1")
@@ -303,7 +303,7 @@ def test_extract_strings_from_user_input_cached_with_context_cache_hit(mock_cont
 def test_extract_strings_from_user_input_cached_with_context_cache_update(mock_context):
     # Arrange
     obj = "some input object"
-    mock_context.parsed_userinput["source1"] = {}
+    mock_context.parsed_userinput["source1"] = (None, {})
     with patch("aikido_zen.context.get_current_context", return_value=mock_context):
         with patch(
             "aikido_zen.helpers.extract_strings_from_user_input.extract_strings_from_user_input",
@@ -314,7 +314,14 @@ def test_extract_strings_from_user_input_cached_with_context_cache_update(mock_c
 
             # Assert
             assert result == {"input1": "value1", "input2": "value2"}
-            assert mock_context.parsed_userinput["source1"] == result
+            assert mock_context.parsed_userinput["source1"] == (obj, result)
+
+
+def test_strings_of_a_replaced_value_are_kept_next_to_the_new_ones(mock_context):
+    with patch("aikido_zen.context.get_current_context", return_value=mock_context):
+        extract_strings_from_user_input_cached("name=x%27", "body")
+        inputs = extract_strings_from_user_input_cached({"name": "x'"}, "body")
+    assert inputs == {"name": ".", "x'": ".name", "name=x%27": "."}
 
 
 def test_extract_strings_from_user_input_cached_multiple_sources(mock_context):
@@ -332,8 +339,8 @@ def test_extract_strings_from_user_input_cached_multiple_sources(mock_context):
             # Assert
             assert result1 == {"input1": "value1", "input2": "value2"}
             assert result2 == {"input1": "value1", "input2": "value2"}
-            assert mock_context.parsed_userinput["source1"] == result1
-            assert mock_context.parsed_userinput["source2"] == result2
+            assert mock_context.parsed_userinput["source1"] == (obj, result1)
+            assert mock_context.parsed_userinput["source2"] == (obj, result2)
 
 
 def nested_list(depth, leaf="asd"):

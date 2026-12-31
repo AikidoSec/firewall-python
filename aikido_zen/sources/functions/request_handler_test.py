@@ -13,6 +13,7 @@ def mock_context():
     context = MagicMock()
     context.route = "/test/route"
     context.method = "GET"
+    context.parsed_userinput = {}
     context.counted = False
     context.get_route_metadata.return_value = {
         "route": "/test/route",
