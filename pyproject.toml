@@ -42,9 +42,6 @@ classifiers = [
     "Intended Audience :: System Administrators",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -62,11 +59,8 @@ homepage = "https://www.aikido.dev/runtime/firewall/"
 "Bug Bounty" = "https://app.intigriti.com/programs/aikido"
 
 [tool.poetry.dependencies]
-python = ">=3.8,<3.16"
-regex = [
-    { version = "^2024.5.15", python = "<3.13" },
-    { version = "^2026.8.31", python = ">=3.13" },
-]
+python = ">=3.11,<3.16"
+regex = "^2026.12.10"
 wrapt = [
     { version = "^1.17.2", python = "<3.13" },
     { version = "^2.4.0", python = ">=3.13" },
